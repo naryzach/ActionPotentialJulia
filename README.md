@@ -46,7 +46,7 @@ Open the Pluto notebook to explore how HH parameters affect the simulated AP sha
 to set physiologically sensible starting conditions:
 
 ```bash
-julia -e 'using Pluto; Pluto.run(notebook="interactive_sliders.jl")'
+julia --project=. -e 'using Pluto; Pluto.run(notebook="interactive_sliders.jl")'
 ```
 
 Adjust sliders in real time.  The right panel shows steady-state gating curves and time
@@ -59,7 +59,7 @@ will load it automatically.
 ### 2. Fit individual traces
 
 ```bash
-julia main.jl --workflow traces --cores 8
+julia --project=. main.jl --workflow traces --cores 8
 ```
 
 Outputs (in `Parameter_Files/Trace/latest/`):
@@ -69,7 +69,7 @@ Outputs (in `Parameter_Files/Trace/latest/`):
 ### 3. Group-level analysis
 
 ```bash
-julia main.jl --workflow group --cores 8
+julia --project=. main.jl --workflow group --cores 8
 ```
 
 Outputs (in `Parameter_Files/Group_Trace/latest/`):
@@ -80,7 +80,7 @@ Outputs (in `Parameter_Files/Group_Trace/latest/`):
 ### 4. Generate the report
 
 ```bash
-julia main.jl --workflow report
+julia --project=. main.jl --workflow report
 ```
 
 Produces a PDF in `Notebook/` (requires the traces and group workflows to have been run first).
@@ -131,10 +131,10 @@ profile = profile_likelihood_gNa(ap, opt_par_names; n_points=25, bounds=par_boun
 
 ## Dependencies
 
-Install all dependencies with:
+Run everything from the repository root. Install all dependencies into the project environment with:
 
-```julia
-using Pkg; Pkg.instantiate()
+```bash
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 
 Key packages: `DifferentialEquations`, `BlackBoxOptim`, `Optim`, `MixedModels`,
