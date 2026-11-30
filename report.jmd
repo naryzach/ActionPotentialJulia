@@ -568,7 +568,10 @@ needs. Float64 on a consumer GPU is ≈55× slower and unnecessary.
 free (up to 3.5 million candidates/s, versus ≈250/s for one CPU core). Two things that did *not* help, measured rather than
 assumed: (i) running several fits' searches concurrently on separate CUDA streams (kernels from different streams did not
 overlap on this GPU — total time scaled linearly with the number of concurrent searches), and (ii) a blanket `@fastmath`
-(replaced by the hardware `exp` intrinsic alone, which keeps NaN/Inf semantics intact; accuracy unchanged).
+(replaced by the hardware `exp` intrinsic alone, which keeps NaN/Inf semantics intact; accuracy unchanged), and (iii) adding
+CPU polish workers or GPU-search concurrency beyond the default: for the 30-trace workflow, 8 workers / 2 concurrent searches took
+221 s, 12 workers 273 s (within noise), and 4 concurrent searches 201 s (≈10%), i.e. the pipeline is at its knee — the remaining
+serial piece is one fit's DE+CMA-ES per GPU launch, which a multi-trace batched kernel could shave by perhaps 1.3× at best.
 
 **End-to-end results** (`analysis/gpu_pipeline_benchmark.jl`; whole-dataset comparison against the previous CPU run):
 
@@ -979,6 +982,27 @@ effect is half that — the size the batch adjustment suggests — **≈33 trace
 A confirmatory comparison therefore needs new recordings in which genotype is **not** confounded with acquisition cohort — WT, P and
 EPN recorded under the same settings — before this can be called anything more than a lead.
 
+## How well can a trace be assigned to a genotype?
+
+Nested leave-one-trace-out classification (`analysis/classification.jl`): standardisation, ANOVA-F feature ranking and the number of
+features kept are all chosen *inside* each training fold; the permutation null re-runs that entire procedure on shuffled labels
+(300 shuffles). Majority-class accuracy is 36.7% ($n$ = 9/11/10).
+
+| feature set | best of centroid / LDA / 3-NN | Wilson 95% CI | permutation $p$ |
+|---|---|---|---|
+| harmonised shape features (14) | 46.7% | 30–64% | 0.22 |
+| shape features + sampling interval | 40.0% | 25–58% | 0.33 |
+| **sampling interval alone (no biology)** | **53.3%** | 36–70% | **0.04** |
+| fitted HH parameters (8) | 53.3% (centroid; LDA and 3-NN: 33%, 37%) | 36–70% | 0.07 |
+| shape + fitted parameters | 46.7% | 30–64% | 0.10–0.19 |
+| P vs EPN, 50 kHz traces only ($n=12$) | 91.7% | 65–99% | 0.01–0.03 |
+| WT vs P, 200 kHz traces only ($n=15$) | 40% (majority 60%) | 20–64% | 0.79 |
+
+So **three-class genotype assignment from a single trace is at chance with this dataset** (best honest figure ≈ 47–53%, 95%
+interval ≈ 30–70%), and the acquisition cohort alone predicts as well as any biological feature set. The 92% P-vs-EPN figure is
+real in the sense that it survives the nested CV and its permutation null, but it cannot be attributed to genotype because the
+P and EPN animals in that stratum come from different identifier ranges.
+
 ---
 
 # Statistical Modelling
@@ -1240,27 +1264,32 @@ produce detectable, parameter-level differences.
    are held fixed, but real per-trace/per-individual noise (see point 4) that is large relative to $\bar{g}_{Na}$'s
    expected genotype effect at this sample size.**
 
-3. **The model-free features do not currently separate the genotypes either — a corrected result.** A bug in the group
-   workflow (`run_group_fit` extracted `feat_*` from the fitted *simulated* trace rather than the real recording — see
-   *Statistical Modelling*) had produced an apparent lead (four nominally-significant timing features, all in EPN).
-   Once fixed and tested with an exact, assumption-free permutation test on the real per-trace values (no table
-   pseudoreplication, no normality assumption), **0 of 9 features reach omnibus significance and only 1 of 18 pairwise
-   contrasts does — about the number expected by chance.** `feat_max_dvdt` (the primary $\bar{g}_{Na}$ proxy) shows the
-   largest raw EPN-vs-WT difference of any feature but still does not clear the exact test ($p=0.077$), driven by
-   overlapping distributions and a single high-outlier WT trace rather than a clean genotype split.
+3. **The model-free features give one unconfirmed lead and otherwise no genotype separation — after two measurement
+   fixes.** (i) `run_group_fit` had extracted `feat_*` from the fitted *simulated* trace rather than the real recording
+   (see *Statistical Modelling*), which had produced four spurious "timing" hits. (ii) The upstroke-rate estimator was
+   confounded with sampling rate, which is itself confounded with genotype (all WT at 200 kHz, most EPN at 50 kHz — see
+   *Acquisition Confound*); the raw "EPN 33% below WT" was an artefact. With both fixed, $\dot V_{max}$ shows no genotype
+   effect ($p=0.93$ EPN vs WT), and the only feature that separates the genotypes is **the voltage at the steepest point of the
+   upstroke** (WT −18 < P −12 < EPN −8 mV; omnibus $p=0.014$) — which fails Holm correction ($p=0.061$) and weakens to
+   $p\approx0.10$ after adjusting for acquisition batch. It is a lead to confirm, not a finding.
 
-4. **The common thread across points 1–3 is per-trace/per-individual variability, not a fixable identifiability trick.**
-   RMP alone ranges from $-36.8$ to $-80.9$ mV across the 30 real traces (one value, EPN #1, is far outside the
-   physiologically expected range and looks like a data-quality outlier rather than biology); with only 9–11
-   individuals per group, that level of nuisance variation is enough to swamp a real but modest genotype effect,
-   however the data are analysed. This reframes the project's central obstacle: it is not primarily about picking a
-   smarter subset of parameters or a cleverer feature, but about **statistical power and per-preparation noise**.
+4. **The common thread across points 1–3 is per-trace variability and acquisition confounding, not a fixable
+   identifiability trick.** RMP alone ranges from $-36.8$ to $-80.9$ mV across the 30 traces (EPN #1 looks like a data-quality
+   outlier); with 9–11 traces per group, nuisance variation of that size can swamp a real but modest genotype effect, and
+   genotype is partly confounded with acquisition cohort so that even a real-looking difference cannot be attributed to
+   genotype. The obstacle is **statistical power and study design**, not the choice of parameters or features.
 
-5. **Classification potential remains untested, not disproven.** No individual feature or fitted parameter currently
-   separates the genotypes on its own, but a multivariate classifier (LDA/SVM on the full feature vector) has not yet
-   been tried and could in principle combine several weak, non-significant univariate signals into a usable classifier
-   — this is a distinct question from the univariate tests above and worth trying before concluding classification is
-   not possible.
+5. **Classification: at the level of chance (and below what the acquisition confound alone achieves).** A properly nested
+   leave-one-trace-out classifier (standardisation, feature ranking and the number of features all chosen inside each
+   training fold; 3 classifiers; label-permutation null re-running the whole procedure; $n=30$, majority class 36.7%) gives
+   **30–47% three-class accuracy (95% intervals ≈ 17–64%; permutation $p=0.22$–$0.47$) from the harmonised shape features and
+   33–53% from the fitted HH parameters (best $p=0.07$, and that is the maximum of 15 configurations tried)**. Crucially, the
+   **sampling interval alone — pure acquisition cohort, no biology — classifies 53% (Wilson 36–70%, $p=0.04$)**, as well as any
+   feature set, and adding it to the shape features does not help. The one strong number is **P vs EPN among the 50 kHz traces:
+   11 of 12 correct (92%, Wilson 65–99%, permutation $p=0.01$–$0.03$)**, but those P and EPN animals come from different
+   identifier ranges (CRF2588–2722 vs CRF2942–3112), so cohort cannot be separated from genotype, and WT vs P among the 200 kHz
+   traces is *below* chance (33–40% vs 60% majority). With $n=30$ a three-class accuracy must exceed roughly 50–57% (the permutation-null 95th percentile) to be distinguishable
+   from chance at all, and demonstrating, say, 70% ± 10% would take ≈80 traces. *Reproducibility:* `analysis/classification.jl`.
 
 **Limitations and future directions:**
 
@@ -1279,9 +1308,12 @@ produce detectable, parameter-level differences.
   should be restored if conductance-unit estimates are pursued; it is a partial, not complete, remedy for the degeneracy.
 - The stimulus parameterisation (constant-charge foot) approximates an unknown injection current.
   If the exact stimulus waveform is recorded, it should be used directly to eliminate this nuisance parameter.
-- A multivariate classifier (LDA/SVM, point 5) and a leave-one-out cross-validation study on the full **model-free
-  feature vector** would test whether a combination of individually-weak features generalises to classify held-out
-  traces — worth trying before concluding the secondary goal is unreachable with this dataset.
+- **What would actually move the project (study design, not further analysis):** record WT, P and EPN under the *same*
+  acquisition settings (same rate, rig and, ideally, interleaved in time) so genotype is not confounded with cohort; aim
+  for ≈30+ traces per genotype (≈33 gives 80% power if the true shift in the voltage of steepest upstroke is half the
+  observed 10 mV); log date, temperature, sex and electrode resistance; pre-register the harmonised
+  voltage-at-steepest-upstroke feature and a nested-CV classification; and, if possible, record voltage-clamp $I_{Na}$
+  on the same preparations to anchor $\bar{g}_{Na}$ and the gating parameters directly.
 
 ---
 
