@@ -5,18 +5,18 @@
 # ── CPU-only (local, 8 cores) ──────────────────────────────────────────────
 #   julia -t 8 main.jl --workflow traces --cores 8
 #
-# ── GPU (experimental — see below) ────────────────────────────────────────
-#   julia -t 8 main.jl --workflow traces --cores 8 --gpu --trajectories 500000
+# ── GPU (recommended when a CUDA GPU is available) ────────────────────────
+#   julia -t 8 main.jl --workflow traces --cores 8 --gpu
 #
-# NOTE ON --gpu: benchmarked directly against the CPU path (see
-# analysis/gpu_vs_cpu_benchmark.jl and report.jmd's "GPU acceleration" finding
-# under Critical Findings) — on this hardware, --gpu is ~35-50x SLOWER per
-# unit of search budget than the default BlackBoxOptim path, and converges to
-# worse fits at equal budget (a static Sobol grid vs. adaptive differential
-# evolution). It is correctness-verified (no longer hangs, correctly bounded
-# to the same physiological parameter ranges as the CPU path) but is not a
-# speed win here — use the CPU (default) pipeline unless you are specifically
-# investigating GPU performance on different hardware.
+# NOTE ON --gpu: the global search runs on a custom CUDA kernel (gpu_kernel.jl):
+# fixed-step exponential-integrator Hodgkin-Huxley, SSE scoring inside the
+# kernel, one thread per candidate in Float32, driven by a batched differential
+# evolution + CMA-ES. A whole 8000-candidate generation costs ~10 ms (CPU:
+# ~3-4 ms PER candidate). The main process runs the GPU stage; the --cores
+# workers concurrently polish earlier fits with the exact CPU solver
+# (Nelder-Mead), so GPU and CPU cores overlap. This replaces the earlier
+# DiffEqGPU ensemble grid search, which was ~40x slower than the CPU — see
+# report.jmd, "GPU acceleration", and analysis/gpu_vs_cpu_benchmark.jl.
 #
 # Thread count (-t N) controls @threads parallelism (foot-finding, profile
 # likelihood, etc.).  --cores N controls distributed worker count for pmap
@@ -74,14 +74,15 @@ function parse_commandline()
             arg_type = Int
             default  = 4
         "--gpu"
-            help     = "Replace BlackBoxOptim global search with GPU grid search (requires CUDA). " *
-                       "Experimental: measured ~35-50x slower than the CPU default on this " *
-                       "hardware — see analysis/gpu_vs_cpu_benchmark.jl / report.jmd."
+            help     = "Replace the BlackBoxOptim global search with the GPU differential-evolution " *
+                       "+ CMA-ES search (requires a CUDA GPU); CPU workers polish concurrently. " *
+                       "See gpu_kernel.jl / report.jmd."
             action   = :store_true
         "--trajectories"
-            help     = "Number of GPU trajectories per trace (default 100_000; use 500_000+ on server GPU)"
+            help     = "GPU global-search budget: approximate number of candidate evaluations per trace " *
+                       "(default 2_000_000 ≈ 2-3 s on an RTX-class GPU)"
             arg_type = Int
-            default  = 100_000
+            default  = 2_000_000
     end
     return parse_args(s)
 end
@@ -97,15 +98,12 @@ function main()
     num_traj     = args["trajectories"]
 
     if use_gpu
-        println("GPU mode enabled — will use CUDA for global search ($(num_traj) trajectories/trace).")
-        println("Julia threads available: $(Threads.nthreads())")
-        println("Note: start Julia with -t N to set thread count for @threads parallelism.")
-        println("Note: benchmarked ~35-50x SLOWER than the CPU default on this hardware " *
-                 "(analysis/gpu_vs_cpu_benchmark.jl) — experimental, not recommended for speed.")
+        println("GPU mode enabled — GPU global search (~$(num_traj) evaluations/trace), " *
+                "CPU workers polish concurrently.")
     end
 
     if workflow in ["traces", "group"]
-        procs_to_add = use_gpu ? 0 : max(0, cores - 1)
+        procs_to_add = max(0, cores - 1)
         added_procs  = Int[]
 
         try

@@ -185,4 +185,83 @@ const APM = ActionPotentialModel
         end
     end
 
+    @testset "extract_ap_features: sampling-rate invariant, rising-phase-only upstroke" begin
+        # Regression test for the acquisition confound: the old feature was
+        # max(diff(V)/dt) over the whole trace — inflated ~2x on 200 kHz traces by
+        # noise/ADC quantisation (and sampling rate is confounded with genotype in
+        # this dataset), with the argmax landing 10-17 ms after the foot on 7 of 30
+        # traces. The windowed-slope, rising-phase version must (a) give the same
+        # answer for the same recording decimated 4x, (b) place the steepest point
+        # within a couple of ms of the foot.
+        using CSV, DataFrames
+        csv_path = joinpath(data_folder, "Atratus_WT.csv")
+        if isfile(csv_path)
+            df = CSV.read(csv_path, DataFrame; header=4, missingstring="")
+            for col in (1, 2, 9)                      # incl. CRF3605 / CRF3620, which the old code got wrong
+                v = collect(skipmissing(df[:, 2col])); t = collect(skipmissing(df[:, 2col - 1]))
+                ap_f = APM.ActionPotential(par_0, v, t, name="fine"); redirect_stdout(devnull) do; APM.find_foot!(ap_f); end
+                ap_c = APM.ActionPotential(par_0, v[1:4:end], t[1:4:end], name="coarse")
+                redirect_stdout(devnull) do; APM.find_foot!(ap_c); end
+                ff = APM.extract_ap_features(ap_f; use_experimental=true)
+                fc = APM.extract_ap_features(ap_c; use_experimental=true)
+                @test abs(ff.max_dvdt - fc.max_dvdt) / ff.max_dvdt < 0.30
+                @test 0 < ff.t_threshold_ms < 3
+                @test 0 < fc.t_threshold_ms < 3
+                @test ff.min_dvdt < 0                  # repolarisation slope is reported and negative
+            end
+        else
+            @test_skip false
+        end
+    end
+
+    @testset "custom GPU kernel agrees with the CPU objective; DE + CMA-ES find a good fit" begin
+        cuda_ok = try
+            @eval using CUDA
+            CUDA.functional()
+        catch
+            false
+        end
+        csv_path = joinpath(data_folder, "Atratus_WT.csv")
+        if cuda_ok && isfile(csv_path)
+            using CSV, DataFrames, Sobol
+            df = CSV.read(csv_path, DataFrame; header=4, missingstring="")
+            trace = collect(skipmissing(df[:, 2])); time = collect(skipmissing(df[:, 1]))
+            ap = APM.ActionPotential(par_0, trace, time, name="gpu_kernel_WT_1")
+            APM.find_foot!(ap)
+            masks  = APM._score_masks(ap.tot_wait, ap.time_points, ap.dt, ap.stabil_time, length(ap.trace_data))
+            static = (time_points=ap.time_points, dt=ap.dt, experimental_trace=ap.AP_val,
+                      stim_d=ap.stim_d, stim_h=ap.stim_h, stim_dim=ap.stim_dim, tot_wait=ap.tot_wait,
+                      stabil_time=ap.stabil_time, trace_data_len=length(ap.trace_data))
+
+            # 1. kernel score ≈ CPU Rosenbrock23 score on in-bounds parameter sets
+            lb = [par_bounds[k][1] for k in opt_par_names]; ub = [par_bounds[k][2] for k in opt_par_names]
+            sq = SobolSeq(lb, ub)
+            X  = hcat([next!(sq) for _ in 1:40]...)
+            ctx = APM.gpu_context(ap; nsub=4)
+            gs  = APM.gpu_eval!(ctx, APM.gpu_fullparams(ap.params, opt_par_names, X))
+            n_cmp = 0
+            for c in 1:size(X, 2)
+                cs = APM._calculate_score(merge(ap.params, static, (; zip(opt_par_names, X[:, c])...)),
+                                          ap.time_points, ap.dt, ap.AP_val, masks)
+                if isfinite(cs) && isfinite(gs[c])
+                    @test abs(gs[c] - cs) / max(cs, 1.0) < 5e-3
+                    n_cmp += 1
+                end
+            end
+            @test n_cmp >= 20
+
+            # 2. the GPU global search + exact CPU re-score returns an in-bounds, finite, good fit
+            res = APM.gpu_global_search!(ap, opt_par_names; eval_budget=800_000, range=0.9,
+                                         bounds=par_bounds, verbose=false)
+            @test isfinite(res["value"])
+            @test res["value"] < 5_000          # WT #1's converged CPU score is ≈1.6e3
+            for k in opt_par_names
+                lb_k, ub_k = par_bounds[k]
+                @test lb_k <= res["par"][k] <= ub_k
+            end
+        else
+            @test_skip false   # no functional CUDA device / data file in this environment
+        end
+    end
+
 end

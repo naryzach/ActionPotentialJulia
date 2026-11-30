@@ -6,8 +6,9 @@
 #
 # Parallelism strategy:
 #   CPU mode  — pmap distributes one fit per distributed worker
-#   GPU mode  — map runs fits sequentially on the main process; the GPU
-#               ensemble provides parallelism per fit.
+#   GPU mode  — two-stage pipeline: GPU differential-evolution + CMA-ES global
+#               search on the main process, overlapped with CPU Nelder-Mead
+#               refinement on the workers (see gpu_two_stage_map).
 
 using .ActionPotentialModel
 using CSV, DataFrames, Printf, Dates, Sobol, MixedModels, CategoricalArrays
@@ -37,7 +38,7 @@ end
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
-function main_group_trace(; use_gpu::Bool=false, num_trajectories::Int=100_000)
+function main_group_trace(; use_gpu::Bool=false, num_trajectories::Int=2_000_000)
     println("\n--- Starting: Group Analysis Workflow (GPU=$use_gpu) ---")
     trace_files  = ["Atratus_WT.csv", "Atratus_P.csv", "Atratus_EPN.csv"]
     group_names  = ["WT", "P", "EPN"]
@@ -75,11 +76,11 @@ function main_group_trace(; use_gpu::Bool=false, num_trajectories::Int=100_000)
     end
 
     println("Running $(length(tasks)) fits across $num_tables tables...")
-    # GPU: run on main process — see comment in workflow_read_traces.jl.
+    # GPU: two-stage pipeline — see comment in workflow_read_traces.jl.
     # CPU: distribute via pmap.  Live bar + ETA over all fits.
     prog        = ProgressMeter.Progress(length(tasks); desc="  Group fits ", showspeed=true)
     ProgressMeter.update!(prog, 0)   # render the bar immediately at 0%
-    all_results = use_gpu ? ProgressMeter.progress_map(run_group_fit, tasks; progress=prog) :
+    all_results = use_gpu ? gpu_two_stage_map(gpu_stage_group, run_group_fit, tasks; progress=prog) :
                             ProgressMeter.progress_pmap(run_group_fit, tasks; progress=prog)
     sim_data    = DataFrame(all_results)
     sim_data.group = [group_names[id] for id in sim_data.group_id]

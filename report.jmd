@@ -203,10 +203,11 @@ The approximate 95% confidence interval is where the profile score exceeds the m
 All analyses were performed in Julia 1.x using DifferentialEquations.jl (ODE solving), BlackBoxOptim.jl (global optimisation),
 Optim.jl (local refinement), MixedModels.jl (statistical models), Sobol.jl (quasi-random sequences), and Plots.jl (visualisation).
 Parallel computation across traces used the built-in Distributed.jl framework.
-GPU-accelerated ensemble simulation (`--gpu`) is available via DiffEqGPU.jl and CUDA.jl as an alternative global-search
-strategy (Sobol grid over the physiological bounds, evaluated as one batched ensemble) in place of BlackBoxOptim. On
-this hardware it is **not** faster and is **not** the recommended default — see *Critical Findings* for the measured
-comparison and the bugs found and fixed in the GPU path.
+The `--gpu` option replaces the BlackBoxOptim global search with a custom CUDA.jl kernel (fixed-step exponential-integrator
+Hodgkin–Huxley, scoring inside the kernel, Float32) driven by a batched differential evolution + CMA-ES, with the exact CPU
+solver re-scoring and Nelder–Mead polishing the result on the worker processes concurrently. It is the recommended path when a
+CUDA GPU is available (≈10–20× faster per trace and better-converged) — see *Critical Findings, GPU acceleration* for the
+validation and the measured comparison.
 
 ---
 
@@ -526,10 +527,68 @@ automatically as its starting point. This is a direct, complementary way to sear
 current `par_0`, and to sanity-check whether a hand-tuned "good, biologically plausible" fit exists at a $\bar{g}_{Na}$
 consistent with (or different from) the values in the table above.
 
-## GPU acceleration: two bugs fixed, but CPU remains faster on this hardware
+## GPU acceleration: a custom CUDA kernel makes `--gpu` ~10-20× faster and better-converged than the CPU path
 
-The `--gpu` global-search path (Sobol grid over the search space, evaluated as one batched GPU ensemble via
-DiffEqGPU.jl/CUDA.jl) was audited end-to-end. Two real bugs were found and fixed:
+**Summary.** The original `--gpu` path (DiffEqGPU ensemble grid search, described under *History* below) was ~40× *slower*
+than the CPU. It has been replaced by a purpose-built CUDA kernel driven by a batched evolutionary search. On an RTX 5070 Ti
+(i9-9900K host) the full per-trace pipeline now takes **≈2–2.5 s per trace at steady state versus ≈44 s on the CPU**, and the
+final fits are **as good or better on 28 of 30 real traces** (the CPU pipeline's stochastic global search lands in a
+clearly worse local optimum on a sizeable minority of traces — it is the *less* reliable path, not just the slower one).
+
+**What the kernel is** (`gpu_kernel.jl`). One GPU thread integrates one candidate parameter set through the *same* model —
+identical rate functions, Nernst potentials, constant-charge stimulus and scoring weights as the CPU code — using a fixed-step
+staggered exponential (Rush–Larsen) scheme. That scheme is unconditionally stable for the gating variables and for $V$, so no
+parameter draw can blow the integrator up (the failure mode behind the old path's hangs), and the stimulus is integrated
+*exactly* per sub-step (its charge is delivered by construction, with ≥200 sub-steps even across the shortest fitted pulse),
+which also settles the original "can the solver skip the stimulus?" question for the GPU path. The SSE score is accumulated
+**inside the kernel**, so no trajectory is ever stored or copied back — one `Float64` per candidate. It runs in `Float32`.
+
+**Search strategy.** Differential evolution (24 000 candidates per generation, 1 sub-step per sample) finds the basin; a GPU
+CMA-ES (8 000 candidates, 2 sub-steps) then follows the narrow curved $\bar{g}_{Na}/\bar{g}_K$ ridge that DE converges along
+only slowly; the best candidates are **re-scored with the exact CPU solver**, and the winner is polished by the same
+Nelder–Mead as before (bounded to ≤2000 iterations, since the CPU solver's own ≈3×10⁻⁵ relative error makes chasing
+improvements below 10⁻⁶ meaningless). The GPU stage is a *global search only* — the reported fit is always an exact-CPU-objective
+value.
+
+**Validation** (`analysis/gpu_kernel_validation.jl`; 200 random in-bounds parameter sets + 9 fitted sets, against a
+Rodas5P 10⁻⁸ reference):
+
+| | median relative score error | 95th percentile | rank agreement (Spearman) |
+|---|---|---|---|
+| CPU pipeline objective (Rosenbrock23, tol 10⁻⁴) | 2.8×10⁻⁵ | 1.9×10⁻⁴ | — |
+| GPU kernel, Float32, 4 sub-steps | 2.5×10⁻⁵ | 2.6×10⁻⁴ | 1.0000 |
+| GPU kernel, Float32, 1 sub-step (DE stage) | 4.4×10⁻⁵ | 5.8×10⁻⁴ | 1.0000 |
+| GPU kernel, Float64, 4 sub-steps | 7.5×10⁻⁷ | 4.1×10⁻⁵ | 1.0000 |
+
+The Float32 kernel is as accurate as the CPU objective itself, and ranks candidates identically — which is all a global search
+needs. Float64 on a consumer GPU is ≈55× slower and unnecessary.
+
+**Why it is fast, and what limits it.** Kernel launch time is *latency-bound*: it scales exactly with sub-steps per sample
+(7.6, 13.4, 27, 55 ms for 1, 2, 4, 8 sub-steps) but only ≈30% from 1 000 to 36 000 candidates, so large populations are almost
+free (up to 3.5 million candidates/s, versus ≈250/s for one CPU core). Two things that did *not* help, measured rather than
+assumed: (i) running several fits' searches concurrently on separate CUDA streams (kernels from different streams did not
+overlap on this GPU — total time scaled linearly with the number of concurrent searches), and (ii) a blanket `@fastmath`
+(replaced by the hardware `exp` intrinsic alone, which keeps NaN/Inf semantics intact; accuracy unchanged).
+
+**End-to-end results** (`analysis/gpu_pipeline_benchmark.jl`; whole-dataset comparison against the previous CPU run):
+
+| | CPU (BlackBoxOptim 20 000 evals + NM) | GPU (DE + CMA-ES + NM) |
+|---|---|---|
+| single-trace wall time (6 reference traces) | 46–84 s (mean 64 s) | 5–12 s (global 1.3–3.2 s + polish 3.6–8.6 s) |
+| all 30 real traces | ≈22 min | **221 s wall incl. ≈100 s one-time start-up** (≈2–2.5 s/trace steady state) |
+| 750-fit group workflow | ≈7 h (10 cores) | **≈27 min** (2.4–2.9 s/fit); vs the previous CPU run's fits: better on 519, equal on 134, worse on 97 (>10% better on 39%, >2× better on 107; >10% worse on 6%) |
+| final score vs the other path, 30 traces | — | better on 19, equal (±0.1%) on 9, worse on 2 (one by >10%); >10% better on 8 |
+| e.g. WT #6 / P #9 (stuck CPU fits) | 11 376 / 15 307 | **4 903 / 6 583** |
+
+**CPU-path improvements.** The right-hand side of the ODE recomputed the two constant Nernst potentials (two `log()` calls)
+on every solver stage; hoisting them is numerically identical and ≈30% faster per simulation (the ODE solve is >95% of every
+objective evaluation). Replacing Rosenbrock23 did not help: Tsit5/Vern7 are no faster at equal tolerance and *fail* on ≈5% of
+in-bounds parameter sets, Rodas5P is ≈2× slower, and loosening to $10^{-3}$ is no faster and far less accurate.
+
+### History: the original DiffEqGPU path (superseded)
+
+The previous `--gpu` global-search path (Sobol grid over the search space, evaluated as one batched GPU ensemble via
+DiffEqGPU.jl/CUDA.jl) was audited end-to-end before being replaced. Two real bugs were found and fixed:
 
 1. **No stimulus force-check on GPU.** The CPU solver is given forced time-stops distributed across the stimulus pulse
    (see *Optimisation Strategy*) so an adaptive integrator cannot step over the brief depolarisation. The GPU path had
@@ -563,10 +622,13 @@ only at the slow $O(1/\sqrt{n})$ rate of space-filling designs, so GPU would nee
 to close the *quality* gap on top of already being ~35–50× slower per trajectory. This is a genuine hardware/
 algorithm mismatch (CUDA itself is fully functional and correctly targets this GPU — confirmed via `CUDA.versioninfo()`
 — and the model runs entirely in Float64, which consumer GPUs execute at a fraction of their Float32 throughput), not
-a remaining bug. **Recommendation: use the CPU (default) pipeline; treat `--gpu` as experimental and correctness-
-verified but not a speed win on this hardware.**
+a remaining bug. That conclusion motivated the rewrite above: the slowness was the DiffEqGPU ensemble design (dense
+Float64 storage, lock-step adaptive batches, a static grid), not the GPU.
 
-> *Reproducibility:* `analysis/gpu_vs_cpu_benchmark.jl` reproduces the timing comparison above.
+> *Reproducibility:* `analysis/gpu_vs_cpu_benchmark.jl` reproduces the legacy comparison above;
+> `analysis/gpu_kernel_validation.jl` and `analysis/gpu_pipeline_benchmark.jl` reproduce the new kernel's validation and
+> end-to-end benchmark. `julia -t 8 main.jl --workflow {traces|group} --cores 8 --gpu` runs the two-stage pipeline (GPU search
+> on the main process, CPU polish on the workers).
 
 ### Revised analysis strategy
 
@@ -845,6 +907,80 @@ end
 
 ---
 
+# Acquisition Confound and Feature Harmonisation
+
+**The recordings were not all acquired the same way, and the difference is confounded with genotype.** Reading the raw
+files (header row 4 = trace names; time column spacing) shows two sampling intervals:
+
+| genotype | 0.005 ms (200 kHz) | 0.02 ms (50 kHz) |
+|---|---|---|
+| WT  | 9 / 9  | 0 / 9  |
+| P   | 6 / 11 | 5 / 11 |
+| EPN | 3 / 10 | 7 / 10 |
+
+Every 50 kHz trace comes from an animal with a lower CRF identifier (P: CRF2588–2722; EPN: CRF2942–3112), while the 200 kHz traces
+are CRF3355 and above (all WT are CRF3359–3620) or from other collections (EJE, MTJH, VLT, JSR) — so sampling rate marks an
+acquisition *cohort* (animals, date, rig, perhaps experimenter), and genotype is partly confounded with it. The voltage is also
+quantised at 0.305 mV (one ADC count), i.e. 61 mV/ms of single-sample $dV/dt$ at 0.005 ms but 15 mV/ms at 0.02 ms.
+
+**Consequence for the model-free features.** The pipeline's `feat_max_dvdt` was `max(diff(V)/dt)` — a maximum over raw
+single-sample slopes. That statistic is biased upward by noise and quantisation, and more so the more samples there are on the
+steep part, so it is systematically larger for the 200 kHz traces (all WT). Concretely (`analysis/harmonized_features.jl`):
+
+- WT mean $\dot V_{max}$ was **511** mV/ms by the raw estimator but **233** mV/ms with a fixed-bandwidth filter on a common grid
+  — the raw WT values of 1179, 870 and 732 mV/ms were noise spikes, not upstrokes. The apparent "EPN is 33% below WT" (340 vs 511)
+  disappears completely (harmonised EPN − WT = −0.5 mV/ms, $p=0.99$). *(An earlier draft of this report noted that raw
+  difference as matching the ≈30% conductance reduction published for the EPN channel [6]; that agreement was a coincidence of
+  the artefact and should not be cited.)*
+- Even within one genotype the raw feature tracks sampling rate: EPN fine- vs coarse-sampled traces differ by 448 vs 295 mV/ms
+  (permutation $p=0.042$).
+- The raw `feat_t_threshold_ms` / `feat_V_threshold` (time and voltage of the maximum slope) were wrong in **7 of 30 traces**: the
+  argmax over the whole trace landed on a noise spike 10–17 ms after the foot rather than on the ≈1 ms upstroke.
+
+**Fix** (now in `extract_ap_features`): the slope is a least-squares fit over a fixed *physical* window (0.08 ms) — so every
+trace has the same bandwidth whatever its sampling rate and quantisation is averaged down — and the steepest point is searched
+over the rising phase only (foot → peak). The in-module estimator reproduces an independent block-average-to-0.02-ms reference
+(r = 0.999, mean ratio 1.01) and shrinks the fine-vs-coarse gap in mean $\dot V_{max}$ from 44% to 7%. Regression tests pin this
+behaviour (`test/runtests.jl`).
+
+## What the harmonised features show
+
+Exact permutation tests (100 000 shuffles), 15 harmonised/legacy features (`analysis/harmonized_features.jl`):
+
+```julia; echo=false
+let f = joinpath("analysis", "harmonized_feature_tests.csv")
+    isfile(f) ? display(CSV.read(f, DataFrame)) : println("analysis/harmonized_feature_tests.csv not found — run analysis/harmonized_features.jl.")
+end
+```
+
+Only one feature separates the genotypes: **the voltage at the steepest point of the upstroke** ($V$ at $\dot V_{max}$) —
+WT −18.0 < P −11.8 < EPN −8.1 mV, in the order of the substitutions' severity (omnibus $p=0.016$; P vs WT $p=0.048$; EPN vs WT
+$p=0.012$). Its status, after stress-testing (`analysis/lead_scan.jl`):
+
+| check | result |
+|---|---|
+| monotone WT < P < EPN trend (Spearman) | ρ = 0.51, $p=0.0044$ — **Holm-adjusted over the 14-feature family: $p=0.061$** |
+| adjusted for resting potential (RMP) | ρ = 0.48, $p=0.0085$ — unchanged |
+| leave-one-trace-out | trend $p$ stays in 0.001–0.014 — no single trace drives it |
+| within the 200 kHz stratum only (WT 9, P 6, EPN 3) | P − WT = +6.8 mV, $p=0.044$; EPN − WT = +5.1 mV, $p=0.38$ (only 3 EPN) |
+| within the 50 kHz stratum only (P 5, EPN 7) | EPN − P = +6.4 mV, $p=0.15$ |
+| adjusted for RMP **and** acquisition batch | ρ = 0.30, **$p=0.10$** |
+| leave-one-out nearest-centroid classification | 60% correct vs 33% by chance ($p=0.0045$) — but the feature was picked *after* seeing all 30 traces, so this is optimistic; with the 9 unselected harmonised shape features it is 50% ($p=0.075$) |
+| foot-aligned waveform shape (V − RMP, 0–6 ms) | PERMANOVA $p=0.38$; strongest pointwise $F=2.6$ vs family-wise 5% threshold 7.8 — no time window separates the genotypes |
+
+**Reading.** This is a genuine *lead*, not a result. The effect has the biologically expected sign and ordering, survives RMP
+adjustment and single-trace deletion, and points the same way within both acquisition strata — but it is one of 14–15 features
+examined, it does not survive a Holm correction, and it weakens to $p\approx0.10$ once acquisition batch is adjusted for. Mechanistically
+it is plausible (a smaller sodium conductance needs more depolarisation before the regenerative current dominates, shifting the
+point of steepest rise to a higher voltage) but the stimulus-driven foot also shapes where the steepest point falls, so it is
+not a clean readout of $\bar{g}_{Na}$. A power calculation (`analysis/replication_power.jl`; pooled within-genotype SD 7.1 mV):
+if the raw EPN − WT difference (≈10 mV) were real, ≈9 traces per genotype give 80% power (what is already in hand); if the true
+effect is half that — the size the batch adjustment suggests — **≈33 traces per genotype** are needed, and ≈73 if it is a third.
+A confirmatory comparison therefore needs new recordings in which genotype is **not** confounded with acquisition cohort — WT, P and
+EPN recorded under the same settings — before this can be called anything more than a lead.
+
+---
+
 # Statistical Modelling
 
 A linear mixed-effects model is fitted for each response to formally test for group differences, controlling for
@@ -870,7 +1006,9 @@ but see the caveat below the tables: with this many responses tested, a lone $p<
 > had this bug); `All_sim_data.csv`'s `feat_*` columns were repaired in place via
 > `analysis/patch_sim_data_features.jl` (recomputed once per real individual from the raw recording — these features
 > don't depend on the fitted/nuisance parameters at all, so no re-optimisation was needed). The corrected numbers below
-> reflect the repaired data; the corrected conclusion is in *Headline result*, further down.
+> reflect the repaired data; the corrected conclusion is in *Headline result*, further down. A second, independent
+> measurement problem — the derivative estimator's dependence on sampling rate, with sampling rate confounded with genotype —
+> is described in the preceding section (*Acquisition Confound*) and is also fixed in `extract_ap_features`.
 
 ## Model-free AP features (primary)
 
@@ -926,19 +1064,20 @@ end
 
 ## Headline result and why it needs a caveat
 
-**This section originally reported four nominally-significant timing features and interpreted them as a lead. That
-result does not survive the feature-source bug fix above and is superseded here.**
+**This section has been rewritten twice as the measurement pipeline was corrected. Its first version reported four
+nominally-significant timing features; that came from a feature-source bug (below). Its second version (0 of 9 omnibus tests
+significant) was computed with the raw single-sample derivative that the previous section shows to be confounded with
+sampling rate. The numbers below use the corrected estimator.**
 
-Once `feat_*` is repaired to come from the real recording (identical across a given individual's 25 table-refits, as it
-must be for a genuine model-free observable), the mixed-effects model above develops a new problem: the `tbl` random
+Once `feat_*` is taken from the real recording (identical across a given individual's 25 table-refits, as it must be for a
+genuine model-free observable), the mixed-effects model above develops a new problem: the `tbl` random
 effect collapses to ~0 variance (correctly — the "repeated measures" are now exact duplicates), which drives the
 model's estimated `Residual` variance to ~0 too, leaving `(1 | indiv_id)` to carry the fixed-effect standard errors.
 That part is legitimate. What is **not** reliable is the Wald $z$-test built on top of it: with only $N=9,11,10$
-individuals per group and visibly heavy-tailed real feature values (e.g. WT `feat_max_dvdt` ranges from 305 to
-1179 mV/ms with one clear high outlier), a normal-approximation $p$-value from a REML variance-component estimate is
-not trustworthy — and indeed, after the fix, **nearly every feature now reports $p<10^{-8}$ for at least one group
-contrast**, which is far more "significance" than a modest, biologically plausible effect should produce and is itself
-a red flag for a broken test, not a stronger finding.
+individuals per group and heavy-tailed feature values, a normal-approximation $p$-value from a REML variance-component
+estimate is not trustworthy — nearly every feature reports $p<10^{-8}$ for at least one contrast in the mixed-model output
+above, far more "significance" than a modest, biologically plausible effect should produce and itself a red flag for a
+broken test, not a stronger finding.
 
 The trustworthy version of this test does not depend on distributional assumptions at all: `analysis/model_free_features_real_traces.jl`
 runs an **exact permutation test** (100,000 group-label shuffles) directly on the 30 real per-trace values — one
@@ -955,17 +1094,21 @@ let f = joinpath("analysis", "model_free_features_real_traces.csv")
 end
 ```
 
-**Result: 0 of 9 features reach omnibus $p<0.05$, and only 1 of the 18 pairwise contrasts does** (`feat_V_threshold`,
-EPN vs WT, $p=0.036$) — almost exactly the ~0.9 hits expected by chance from 18 independent tests at $\alpha=0.05$, and
-not the same feature category (or even the same feature) the original, bug-affected analysis had flagged. `feat_max_dvdt`
-— the primary $\bar{g}_{Na}$ proxy motivating this whole analysis — shows the *largest* raw difference of any feature
-(EPN −170 mV/ms vs WT, driven by one high WT outlier) but still does not clear the exact test ($p=0.077$).
+**Result (10 features): 2 reach omnibus $p<0.05$ and 3 of the 20 pairwise contrasts do** — `feat_V_threshold` (the voltage at the
+steepest point of the upstroke; omnibus $p=0.014$, P vs WT $p=0.046$, EPN vs WT $+10.0$ mV, $p=0.011$) and `feat_t_threshold_ms`
+(time of that steepest point after the foot; omnibus $p=0.039$, EPN vs WT $p=0.025$). With 10 and 20 tests, about 0.5 and 1.0
+nominal hits are expected by chance; **neither survives a Holm correction** (smallest omnibus $p\times10=0.14$; smallest
+pairwise $p\times20=0.21$). The voltage result is the same lead characterised in the previous section (it reproduces
+independently in the block-averaged analysis, $p=0.016$); the timing result does *not* reproduce when the derivative is
+estimated by block-averaging first (omnibus $p=0.23$), so it is not treated as a finding. `feat_max_dvdt` — the primary
+$\bar{g}_{Na}$ proxy motivating this whole analysis — shows **no** genotype difference once measured correctly
+(EPN − WT $=-3$ mV/ms, $p=0.93$; omnibus $p=0.22$): the "EPN −170 mV/ms" of the raw estimator was the sampling-rate artefact.
 
-**Conclusion: once computed and tested correctly, the model-free features do not show a reliable genotype separation
-on this dataset either.** This is the honest result of following through on the "go ahead with the model-free timing
-approach" direction: it does not currently work better than the parameter-fitting approach — both are limited by the
-same thing, real per-trace/per-individual variability (including at least one clear RMP outlier) that is large relative
-to $N=9$–$11$ per group. *Reproducibility:* `analysis/model_free_features_real_traces.jl`.
+**Conclusion: the model-free features give one unconfirmed lead (the voltage of steepest upstroke, WT < P < EPN) and otherwise no
+genotype separation.** The group-averaged traces' clean monotonic ordering, the raw-feature differences, and the first
+version's timing "hits" were all artefacts of (respectively) averaging, sampling rate, and the feature-source bug. What remains
+is limited by real per-trace variability and by genotype being partly confounded with acquisition cohort, at $N=9$–$11$ per group.
+*Reproducibility:* `analysis/model_free_features_real_traces.jl`, `analysis/harmonized_features.jl`, `analysis/lead_scan.jl`.
 
 ---
 

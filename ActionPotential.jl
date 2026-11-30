@@ -74,11 +74,16 @@ stim_integral(T, stim_d, stim_h, stim_dim) =
 # ---------------------------------------------------------------------------
 # Hodgkin-Huxley ODE system
 # ---------------------------------------------------------------------------
+# Nernst potentials are constants: computing them (two log() calls) inside the
+# right-hand side on every solver stage cost ~30% of each simulation.
+const E_K_NERNST  = nernst(1, 5.4,  143)    # K⁺ Nernst potential (mV)
+const E_Na_NERNST = nernst(1, 145,  9.6)    # Na⁺ Nernst potential (mV)
+
 function hodgkin_huxley(u, p, t)
     V, n, m, h = u
 
-    E_K    = nernst(1, 5.4,  143)    # K⁺ Nernst potential (mV)
-    E_Na   = nernst(1, 145,  9.6)    # Na⁺ Nernst potential (mV)
+    E_K    = E_K_NERNST
+    E_Na   = E_Na_NERNST
     E_Leak = p.RMP                    # Leak reversal = RMP (no net leak at rest)
 
     I_K    = p.g_K   * n^4     * (V - E_K)
@@ -379,7 +384,25 @@ end
 #   APD50      — action potential duration at 50% repolarisation (ms)
 #   AHP_depth  — afterhyperpolarisation below RMP (mV; negative = below rest)
 # ---------------------------------------------------------------------------
-function extract_ap_features(ap::ActionPotential; use_experimental::Bool=false)
+# Least-squares slope (mV/ms) over a centred window of 2h+1 samples. Unlike a raw
+# single-sample difference, its bandwidth is set by the PHYSICAL window length
+# (2h·dt), so traces recorded at different sampling rates are directly comparable,
+# and ADC quantisation / sample noise is averaged down instead of picked by max().
+function _windowed_slope(V::AbstractVector, dt::Real, h::Int)
+    n = length(V); s = fill(NaN, n)
+    denom = dt * h * (h + 1) * (2h + 1) / 3
+    @inbounds for i in (h + 1):(n - h)
+        acc = 0.0
+        for k in 1:h
+            acc += k * (V[i + k] - V[i - k])
+        end
+        s[i] = acc / denom
+    end
+    return s
+end
+
+function extract_ap_features(ap::ActionPotential; use_experimental::Bool=false,
+                             slope_window_ms::Float64=0.08)
     V_full = use_experimental ? ap.AP_val : ap.Vs
     t      = ap.time_points
     dt     = ap.dt
@@ -406,12 +429,22 @@ function extract_ap_features(ap::ActionPotential; use_experimental::Bool=false)
 
     AP_amplitude <= 0 && return nothing  # no AP fired
 
-    # Maximum upstroke dV/dt and threshold voltage
-    dVdt           = diff(V_seg) ./ dt
-    max_dvdt_idx   = argmax(dVdt)
+    # Maximum upstroke dV/dt and the voltage/time at which it occurs.
+    #  * slope = least-squares fit over a fixed physical window (see _windowed_slope);
+    #    the old max(diff(V)/dt) was inflated ~2x by noise/ADC quantisation on the
+    #    200 kHz traces but not the 50 kHz ones (a genotype-confounded artefact).
+    #  * searched over the RISING phase only (foot -> peak): the old argmax over the
+    #    whole trace landed on noise 10-17 ms after the foot in 7 of 30 real traces.
+    hw             = max(1, round(Int, slope_window_ms / (2dt)))
+    dVdt           = _windowed_slope(V_seg, dt, hw)
+    rise           = (hw + 1):max(hw + 1, peak_idx)
+    max_dvdt_idx   = rise[argmax(dVdt[rise])]
     max_dvdt       = dVdt[max_dvdt_idx]
     t_threshold    = t_seg[max_dvdt_idx] - t_seg[1]
     V_threshold    = V_seg[max_dvdt_idx]
+    fall           = peak_idx:max(peak_idx, length(V_seg) - hw)
+    fall_vals      = filter(isfinite, dVdt[fall])
+    min_dvdt       = isempty(fall_vals) ? NaN : minimum(fall_vals)
 
     # APD50: duration at half-amplitude above RMP
     V_half = rmp + AP_amplitude / 2.0
@@ -433,6 +466,7 @@ function extract_ap_features(ap::ActionPotential; use_experimental::Bool=false)
         V_threshold  = V_threshold,
         t_threshold_ms = t_threshold,
         max_dvdt     = max_dvdt,
+        min_dvdt     = min_dvdt,
         APD50        = APD50,
         AHP_depth    = AHP_depth
     )
@@ -550,8 +584,8 @@ function detect_foot_index(trace::Vector{Float64}, RMP::Float64; frac::Float64=0
     return fi
 end
 
-function find_foot!(ap::ActionPotential; num_fits=10)
-    println("\n--- Searching for AP foot (constant-charge method) ---")
+function find_foot!(ap::ActionPotential; num_fits=10, quiet::Bool=false)
+    quiet || println("\n--- Searching for AP foot (constant-charge method) ---")
     init_p         = (d=ap.stim_d, h=ap.stim_h, dim=ap.stim_dim)
     const_integral = (init_p.h * init_p.d) / (init_p.dim + 1)   # fixed total charge (R's stim_A)
     peak_approx    = 2.0
@@ -594,8 +628,8 @@ function find_foot!(ap::ActionPotential; num_fits=10)
     ap.stim_d   = stim_d
     ap.stim_dim = stim_dim
     ap.stim_h   = const_integral * (stim_dim + 1) / stim_d
-    @printf("Foot: onset=%.3f ms (t_0=%.3f), d=%.3f ms, dim=%.2f, h=%.2f\n",
-            ap.tot_wait, t_0, ap.stim_d, ap.stim_dim, ap.stim_h)
+    quiet || @printf("Foot: onset=%.3f ms (t_0=%.3f), d=%.3f ms, dim=%.2f, h=%.2f\n",
+                     ap.tot_wait, t_0, ap.stim_d, ap.stim_dim, ap.stim_h)
     update_model!(ap, ap.params)
 end
 
@@ -604,7 +638,9 @@ end
 # ---------------------------------------------------------------------------
 function optimize_model(ap::ActionPotential, opt_param_names::Tuple;
                          bounds::Union{NamedTuple,Nothing} = nothing,
-                         ref::Union{NamedTuple,Nothing} = nothing)
+                         ref::Union{NamedTuple,Nothing} = nothing,
+                         simplex_b::Union{Nothing,Float64} = nothing,
+                         iterations::Int = 5000, f_reltol::Float64 = 1e-9)
     println("Starting local refinement (NelderMead)...")
     initial_params = ap.params
     static_data = (
@@ -647,8 +683,14 @@ function optimize_model(ap::ActionPotential, opt_param_names::Tuple;
     end
 
     x0     = init_vec ./ scale
-    result = optimize(objective, x0, NelderMead(),
-                      Optim.Options(iterations=5000, f_reltol=1e-9))
+    # Default: Optim's stock initial simplex (±50% of each scaled coordinate), which
+    # suits a cold start. When refining a point that a global search has ALREADY
+    # brought close to the optimum (the GPU path), a small simplex (simplex_b, in
+    # relative units) converges in a fraction of the evaluations.
+    nm = isnothing(simplex_b) ? NelderMead() :
+         NelderMead(initial_simplex = Optim.AffineSimplexer(0.005, simplex_b))
+    result = optimize(objective, x0, nm,
+                      Optim.Options(iterations=iterations, f_reltol=f_reltol))
 
     final_vec    = Optim.minimizer(result) .* scale
     final_subset = (; zip(opt_param_names, final_vec)...)
@@ -831,15 +873,20 @@ end
 function optimize!(ap::ActionPotential, opt_param_names::Tuple;
                    bounds::Union{NamedTuple,Nothing} = nothing,
                    use_gpu::Bool = false,
-                   num_trajectories::Int = 100_000,
-                   max_evals::Int = 20_000)
+                   num_trajectories::Int = 1_000_000,
+                   max_evals::Int = 20_000,
+                   global_par::Union{NamedTuple,Nothing} = nothing)
     find_foot!(ap)
 
-    if use_gpu
-        println("GPU mode: running grid search with $num_trajectories trajectories...")
-        global_result = gpu_grid_search!(ap, opt_param_names;
-                                          num_trajectories=num_trajectories, range=0.9,
-                                          bounds=bounds)
+    if !isnothing(global_par)
+        # Global stage already done elsewhere (GPU stage of the two-stage pipeline,
+        # see gpu_two_stage_map in worker_functions.jl): only refine here.
+        global_result = Dict("par" => global_par)
+    elseif use_gpu
+        println("GPU mode: batched differential evolution, budget ≈ $num_trajectories evaluations...")
+        global_result = gpu_global_search!(ap, opt_param_names;
+                                            eval_budget=num_trajectories, range=0.9,
+                                            bounds=bounds)
     else
         # 20k (was 500k): the profile likelihood shows the g_Na/g_K/kinetics
         # landscape is degenerate, so extra global-search precision lands in the
@@ -849,7 +896,16 @@ function optimize!(ap::ActionPotential, opt_param_names::Tuple;
     end
     update_model!(ap, global_result["par"])
 
-    final_result = optimize_model(ap, opt_param_names; bounds=bounds)
+    # The GPU path hands over a point already at (or very near) the optimum, so a
+    # small initial simplex suffices; the CPU path keeps the stock cold-start simplex.
+    # Bounded polish for the GPU path: the adaptive CPU solver's own relative error is
+    # ~3e-5, so chasing relative score changes below 1e-6 only follows solver noise
+    # along the flat g_Na/g_K valley (it ran the full 5000 iterations — up to ~45 s).
+    gpu_polish = use_gpu || !isnothing(global_par)
+    final_result = optimize_model(ap, opt_param_names; bounds=bounds,
+                                  simplex_b = gpu_polish ? 0.02 : nothing,
+                                  iterations = gpu_polish ? 2000 : 5000,
+                                  f_reltol   = gpu_polish ? 1e-6 : 1e-9)
     update_model!(ap, final_result["par"])
 
     return Dict("par" => final_result["par"], "value" => final_result["value"],
@@ -857,7 +913,50 @@ function optimize!(ap::ActionPotential, opt_param_names::Tuple;
 end
 
 # ---------------------------------------------------------------------------
-# GPU grid search (requires CUDA)
+# GPU global search: custom fixed-step CUDA kernel + batched differential
+# evolution (see gpu_kernel.jl), then exact-CPU re-scoring of the best
+# candidates so the hand-off to the Nelder-Mead stage uses the SAME objective
+# as the CPU pipeline.
+# ---------------------------------------------------------------------------
+using Random
+include(joinpath(@__DIR__, "gpu_kernel.jl"))
+
+function gpu_global_search!(ap::ActionPotential, opt_param_names::Tuple;
+                            eval_budget::Int = 3_000_000, range::Float64 = 0.9,
+                            refine_top::Int = 1,
+                            bounds::Union{NamedTuple,Nothing} = nothing, verbose::Bool = true)
+    CUDA.functional() || error("--gpu requested but CUDA is not functional on this machine")
+    # A kernel launch is latency-bound (cost ∝ sub-steps per sample, almost independent of
+    # the number of candidates up to ~36k), so: large populations, and the cheapest
+    # integrator that still ranks candidates identically (1 sub-step for DE, 2 for CMA-ES;
+    # see analysis/gpu_kernel_validation.jl). The exact CPU solver has the final say below.
+    NP   = max(16_000, 3000 * length(opt_param_names))
+    gens = max(60, cld(eval_budget, NP) - 1)
+    res  = gpu_de_search!(ap, opt_param_names; popsize=NP, generations=gens, nsub=1,
+                          bounds=bounds, range=range, verbose=verbose)
+
+    # CMA-ES refinement of the best DE basin(s) (follows the g_Na/g_K ridge)
+    pool = copy(res["candidates"])
+    for c in res["candidates"][1:min(refine_top, length(res["candidates"]))]
+        r = gpu_cmaes_refine!(ap, opt_param_names, c; lambda=8000, nsub=2, bounds=bounds,
+                              range=range, verbose=verbose)
+        pushfirst!(pool, r["par"])
+    end
+
+    static = (time_points=ap.time_points, dt=ap.dt, experimental_trace=ap.AP_val,
+              stim_d=ap.stim_d, stim_h=ap.stim_h, stim_dim=ap.stim_dim, tot_wait=ap.tot_wait,
+              stabil_time=ap.stabil_time, trace_data_len=length(ap.trace_data))
+    masks = _score_masks(ap.tot_wait, ap.time_points, ap.dt, ap.stabil_time, length(ap.trace_data))
+    cpu_scores = [_calculate_score(merge(c, static), ap.time_points, ap.dt, ap.AP_val, masks)
+                  for c in pool]
+    ib = argmin(cpu_scores)
+    verbose && @printf("Exact CPU re-score of %d GPU candidates: best %.6g\n", length(cpu_scores), cpu_scores[ib])
+    return Dict("par" => pool[ib], "value" => cpu_scores[ib])
+end
+
+# ---------------------------------------------------------------------------
+# LEGACY: DiffEqGPU ensemble grid search (kept only for the benchmark that
+# documents why it was replaced — analysis/gpu_vs_cpu_benchmark.jl)
 # ---------------------------------------------------------------------------
 function gpu_grid_search!(ap::ActionPotential, opt_param_names::Tuple;
                            num_trajectories=10000, range=0.5,

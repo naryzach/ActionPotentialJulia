@@ -5,8 +5,9 @@
 #
 # Parallelism strategy:
 #   CPU mode  — pmap distributes one trace per distributed worker
-#   GPU mode  — map runs traces sequentially on the main process; the GPU
-#               ensemble (100 K+ trajectories) provides parallelism per trace.
+#   GPU mode  — two-stage pipeline: GPU global search (differential evolution +
+#               CMA-ES, whole population scored per kernel launch) on the main
+#               process, overlapped with CPU Nelder-Mead refinement on the workers.
 #
 # Worker functions (fit_trace, run_group_fit) live in worker_functions.jl and
 # are loaded @everywhere by main.jl AFTER workers are added — satisfying
@@ -21,7 +22,7 @@ import ProgressMeter   # qualified use only — avoids next!/update! clashes wit
 # Per-file processing
 # ---------------------------------------------------------------------------
 function process_trace_file(file::String, output_dir::String;
-                            use_gpu::Bool=false, num_trajectories::Int=100_000)
+                            use_gpu::Bool=false, num_trajectories::Int=2_000_000)
     filepath    = joinpath(data_folder, file)
     header_line = readlines(filepath)[4]
     num_cols    = length(split(header_line, ','))
@@ -39,15 +40,14 @@ function process_trace_file(file::String, output_dir::String;
     end
 
     println("Fitting $(length(tasks)) traces from $file...")
-    # GPU: run on main process (closures inside gpu_grid_search! must not cross
-    #      into distributed workers — Julia 1.12 world-age restriction).
+    # GPU: two-stage pipeline (see gpu_two_stage_map in worker_functions.jl) — the
+    #      main process runs the GPU global search for each trace while the
+    #      distributed workers concurrently polish the previous traces on the CPU.
     # CPU: distribute one trace per worker via pmap.
-    # progress_(p)map shows a live bar + ETA; one tick per finished trace,
-    # negligible overhead (one update per multi-second fit). GPU mode runs on the
-    # main process (map); CPU mode distributes via pmap.
+    # A live progress bar + ETA ticks once per finished trace.
     prog = ProgressMeter.Progress(length(tasks); desc="  $file ", showspeed=true)
     ProgressMeter.update!(prog, 0)   # render the bar immediately at 0%
-    results = use_gpu ? ProgressMeter.progress_map(fit_trace, tasks; progress=prog) :
+    results = use_gpu ? gpu_two_stage_map(gpu_stage_trace, fit_trace, tasks; progress=prog) :
                         ProgressMeter.progress_pmap(fit_trace, tasks; progress=prog)
 
     output_basename = replace(file, ".csv" => "")
@@ -89,7 +89,7 @@ end
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
-function main_read_traces(; use_gpu::Bool=false, num_trajectories::Int=100_000)
+function main_read_traces(; use_gpu::Bool=false, num_trajectories::Int=2_000_000)
     println("\n--- Starting: Individual Traces Workflow (GPU=$use_gpu) ---")
     trace_files = ["Atratus_WT.csv", "Atratus_P.csv", "Atratus_EPN.csv"]
 
