@@ -1005,6 +1005,113 @@ P and EPN animals in that stratum come from different identifier ranges.
 
 ---
 
+# What Limits Identifiability, and What Is Identifiable
+
+The earlier sections establish that fitted $\bar{g}_{Na}$ cannot be used for genotype comparison. This section asks *why*, using
+the near-optimal fit ensembles and ≈12 million GPU-simulated action potentials, and finds the quantity that **is** determined.
+
+## Peak sodium current is determined to ±7%; the conductance only to a factor of 3
+
+Among the group workflow's fits that are about equally good (within 25% of that trace's best score; median 7 of 25 per trace),
+the spread of each quantity measures how well the waveform pins it down (`analysis/identifiable_combinations.jl`):
+
+| quantity | within-trace SD across near-optimal fits |
+|---|---|
+| $\bar{g}_{Na}$ | **1.09 in log units (a factor ≈3)** |
+| $\bar{g}_K$ | 0.44 |
+| peak $I_{Na}$ = $\max\,\bar g_{Na} m^3 h (V - E_{Na})$ | **0.07 (±7%)** |
+| peak $I_K$ | 0.05 |
+| Na charge $\int I_{Na}\,dt$ | 0.11 |
+| $I_{Na}/I_K$ peak ratio | 0.04 |
+| $m$-gate midpoint $V_{1/2}$ | 1.3 mV |
+
+The pooled covariance of the near-optimal fits has one almost pure $\bar g_{Na}$ direction as its sloppiest axis (SD 27% of
+its log range) and $M_2$ as its stiffest (SD 2% of range): the waveform fixes the *current* and the activation threshold, and
+the conductance trades off against the rest. Across genotypes the peak Na current gives EPN/WT = 0.89 (bootstrap 95% CI
+0.59–1.29) and P/WT = 1.27 (0.98–1.66): per-trace precision (±7%) is not what limits this — the between-trace SD of log peak
+current is 0.42, which is.
+
+## Why: the Na-inactivation curve
+
+`analysis/sbi_information.jl` simulates plausible APs on the GPU under each real trace's stimulus and resting potential
+(30 conditions × 20 000–100 000 candidates per scenario; kinetics drawn around the fit with spread κ up to the **whole
+physiological box**, $\bar g_K$ free, 0.3–2 mV measurement noise plus ADC quantisation, implausible APs rejected) and asks how
+well the model-free features predict log $\bar g_{Na}$ versus log peak Na current (degree-2 ridge regression, 80/20 held-out):
+
+| Na-inactivation ($h$-gate) parameters | kinetic prior | noise | $R^2$ log $\bar g_{Na}$ (error factor) | $R^2$ log peak $I_{Na}$ (error factor) |
+|---|---|---|---|---|
+| known exactly | ±2% … ±40% | 0.3 mV | 0.97–0.99 (×/÷1.1–1.2) | 0.99–1.00 (×/÷1.02–1.07) |
+| known exactly | whole box | 2 mV | 0.95 (×/÷1.28) | 0.97 (×/÷1.11) |
+| **uncertain by ±25%** | ±40% … whole box | 0.3–2 mV | **0.03–0.08 (×/÷3.1)** | 0.97–0.99 (×/÷1.06–1.11) |
+| uncertain by ±50% | ±40% … whole box | 0.3–2 mV | 0.01–0.04 (×/÷3.2) | 0.97–0.98 |
+
+Measurement noise and uncertainty in the activation/K kinetics barely matter. **What makes $\bar g_{Na}$ unrecoverable is
+uncertainty in the inactivation curve — i.e. in how many channels are available at rest — not noise and not the other
+kinetics.** The waveform determines $\bar g_{Na}\,m^3h\,(V - E_{Na})$; $\bar g_{Na}$ separates from $h$ only if $h(V)$ is known.
+
+## The real fits show the same entanglement
+
+The fitted per-trace parameters are not independent channel properties. Across the 30 traces, $M_2$ (the $m$-gate
+threshold) tracks the resting potential at Spearman $\rho=+0.92$ ($p<10^{-4}$), $N_7$ at $-0.73$ and $\bar g_{Na}$ at $+0.74$,
+while none of them tracks genotype or acquisition batch. As resting potential depolarises, resting Na availability
+$h_\infty(\mathrm{RMP})$ falls and the fit raises $\bar g_{Na}$ to compensate. The combination the data *do* fix is the
+**rest-available conductance $\bar g_{Na}\,h_\infty(\mathrm{RMP})$** (`analysis/rest_available_conductance.jl`, same
+near-optimal ensembles):
+
+| quantity | within-trace SD (log) | between-trace SD (log) | ICC | correlation with RMP |
+|---|---|---|---|---|
+| fitted $\bar g_{Na}$ | 1.08 | 0.48 | 0.17 | +0.74 |
+| **$\bar g_{Na}\,h_\infty(\mathrm{RMP})$** | **0.11** | 0.46 | **0.94** | **−0.06** |
+
+It is ten times better determined within a trace, separates traces cleanly, and is free of the RMP entanglement. Its genotype
+comparison: **EPN/WT = 1.06 (95% bootstrap CI ≈0.80–1.38), P/WT = 1.29 (≈0.93–1.88), trend $p=0.57$**; the between-trace SD
+within genotype is 0.31 (WT), 0.52 (P), 0.32 (EPN). The ≈30% EPN reduction reported for the *unitary* conductance of the
+expressed channel [6] (ratio 0.70) lies outside the EPN interval — but total conductance is channel number × unitary
+conductance, so a compensating difference in channel density cannot be excluded, and EPN is mostly in the 50 kHz cohort. With a
+between-trace SD ≈0.4, detecting a 30% difference at 80% power would need ≈20 traces per genotype.
+
+## Can pooling traces rescue $\bar g_{Na}$?
+
+`analysis/pooled_identifiability.jl`: in an ideal synthetic world (known truth, shared parameters, 0.5 mV noise) the answer is yes —
+profile score as $\bar g_{Na}$ is moved to ×0.5…×2 and the other 12 parameters are re-fitted rises only ×1.3–1.5 (median) for one
+trace but ×5–10 for 3 traces and ×10–14 for 9 (the 30% change, ×0.7: 1.4 → 6.2 → 13.9), because different resting potentials act as a
+natural inactivation sweep. A shared-gating hierarchical fit (11 shared kinetic/$h$ parameters, per-trace $\bar g_{Na}$ and
+$\bar g_K$; `analysis/hierarchical_gna.jl`) recovers per-trace $\bar g_{Na}$ in that synthetic world with correlation 0.98 and RMS
+error 0.10 (×/÷1.11).
+
+**On the real traces it does not work.** Under shared gating the weighted RMS residual is a median 9.3 mV (range 6.0–17.5; all 30
+traces >4 mV), against 1.1 mV (0.4–4.0) for each trace's own best fit, and the shared parameters run to their bounds
+($M_2=-115$ mV, bound $-120$). The reason is in the single-trace fits: the stiff kinetic parameters differ between traces far
+beyond their fit uncertainty (intraclass correlations 0.88 for $M_2$ [between-trace SD 5.8 mV vs 2.1 mV within], 0.82 $N_7$, 0.83
+$\bar g_K$, 0.74 $N_6$, 0.62 $M_1$), largely because they absorb each trace's resting potential. The recorded traces are not mutually
+consistent under one gating curve, so the pooling assumption fails and the EPN/WT ratio 0.75 [0.55, 1.02] that this fit returns is
+not reported as a result (`analysis/shared_gating_diagnostics.jl`).
+
+## The voltage-of-steepest-upstroke lead is not a conductance effect
+
+In the simulated population a 30% $\bar g_{Na}$ *reduction* moves the voltage of the steepest upstroke by **−4 mV** (−3.6 to −4.2 mV
+across scenarios with known $h$-gate), whereas EPN is **+10 mV** above WT. Activation-threshold, $K$-kinetic and $\bar g_K$ changes of
+plausible size move it by ≲1 mV; the largest single effect is a 40% change in $M_1$ (−2 mV). A pure sodium-conductance change therefore
+predicts the wrong sign. The feature also depends on resting potential (ρ=+0.46) and on acquisition batch, and not on the fitted stimulus
+foot (|ρ| ≤ 0.06 with onset, duration, shape; the genotype trend is unchanged, $p=0.007$, after adjusting for them — it weakens only when
+acquisition batch is added, $p=0.13$; `analysis/lead_stimulus_confound.jl`). The lead is best read as a cohort or preparation difference
+until recordings with matched acquisition say otherwise.
+
+## What is limiting
+
+| limit | evidence | consequence |
+|---|---|---|
+| Na-inactivation (resting availability) is unknown | $R^2(\bar g_{Na})$: 0.97 → 0.05 when $h$ is uncertain ±25%; peak $I_{Na}$ unaffected | $\bar g_{Na}$ unrecoverable; $\bar g_{Na}\,h_\infty$ and peak current are recoverable |
+| per-trace gating differs / absorbs RMP | $M_2$–RMP ρ=0.92; shared-gating RMS 9.3 vs 1.1 mV | pooling traces cannot substitute for measuring $h(V)$ |
+| between-preparation variability | SD(log) of peak current 0.42, of $\bar g_{Na}h_\infty$ 0.46 | ≈20 traces/genotype to see a 30% difference |
+| acquisition confounded with genotype | all WT at 200 kHz; sampling interval alone classifies 53% | genotype effects not attributable |
+
+**What would remove them:** voltage-clamp (or a holding-potential series) on the same preparations to measure $h_\infty(V)$ and
+$I_{Na}$ directly; matched acquisition across genotypes; ≈20–30 traces per genotype. With those, $\bar g_{Na}\,h_\infty$ (±11% per
+trace today) is already precise enough for the comparison.
+
+---
+
 # Statistical Modelling
 
 A linear mixed-effects model is fitted for each response to formally test for group differences, controlling for
@@ -1290,6 +1397,21 @@ produce detectable, parameter-level differences.
    identifier ranges (CRF2588–2722 vs CRF2942–3112), so cohort cannot be separated from genotype, and WT vs P among the 200 kHz
    traces is *below* chance (33–40% vs 60% majority). With $n=30$ a three-class accuracy must exceed roughly 50–57% (the permutation-null 95th percentile) to be distinguishable
    from chance at all, and demonstrating, say, 70% ± 10% would take ≈80 traces. *Reproducibility:* `analysis/classification.jl`.
+
+6. **What the AP does determine, and why $\bar g_{Na}$ itself is out of reach.** The waveform fixes the peak sodium current
+   (±7% per trace), the rest-available conductance $\bar g_{Na}h_\infty(\mathrm{RMP})$ (±11%, ICC 0.94, independent of RMP), and the
+   activation threshold; it does not fix $\bar g_{Na}$ (a factor of ≈3) because $\bar g_{Na}$ is entangled with the resting
+   availability of Na channels. GPU simulation of ≈12 million APs shows this is caused by uncertainty in the Na-**inactivation** curve —
+   $\bar g_{Na}$ is recoverable to ×/÷1.2 if that curve is known and to no better than the prior if it is uncertain by ±25%, whatever the
+   measurement noise or activation/K kinetics — and the real fits show it too (fitted $M_2$ tracks RMP at ρ=0.92). On the identifiable
+   quantity the genotypes do not differ detectably (EPN/WT 1.06, 95% CI ≈0.8–1.4; P/WT 1.29, ≈0.9–1.9), and the CI excludes the ≈30% EPN
+   reduction expected from the expressed channel's unitary conductance, unless channel density compensates. Pooling traces would identify
+   $\bar g_{Na}$ in an idealised world (profile steepness ×1.4 → ×14 for 1 → 9 traces) but fails on the real recordings (shared-gating RMS
+   9.3 vs 1.1 mV) because the per-trace gating estimates differ far beyond their uncertainty. **Resolving $\bar g_{Na}$ needs the
+   inactivation curve measured (voltage clamp or a holding-potential series on the same preparations); resolving a 30% genotype
+   difference in the identifiable conductance needs ≈20–30 matched-acquisition traces per genotype.**
+   *Reproducibility:* `analysis/identifiable_combinations.jl`, `sbi_information.jl`, `rest_available_conductance.jl`,
+   `pooled_identifiability.jl`, `hierarchical_gna.jl`, `shared_gating_diagnostics.jl`, `lead_stimulus_confound.jl`.
 
 **Limitations and future directions:**
 

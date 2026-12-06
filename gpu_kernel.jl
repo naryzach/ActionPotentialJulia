@@ -49,7 +49,7 @@ end
     return s > T(1e-20) ? (a / s) + (x - a / s) * _gexp(-hs * s) : x
 end
 
-function _hh_kernel!(scores, Vout, P, E, W, N::Int32, nsave::Int32, nsub::Int32, dt::T,
+function _hh_kernel!(scores, Vout, extra, P, E, W, N::Int32, nsave::Int32, nsub::Int32, dt::T,
                      tot_wait::T, stim_d::T, stim_h::T, stim_dim::T,
                      E_K::T, E_Na::T, store::Bool) where {T}
     i = Int32((blockIdx().x - 1) * blockDim().x + threadIdx().x)
@@ -71,6 +71,7 @@ function _hh_kernel!(scores, Vout, P, E, W, N::Int32, nsave::Int32, nsub::Int32,
             n = an / (an + bn); m = am / (am + bm); h = ah / (ah + bh)
 
             acc = 0.0
+            pkNa = zero(T); pkK = zero(T)        # peak |I_Na| and I_K over the run (model units, uA/cm^2)
             for j in Int32(1):nsave
                 w = W[j]
                 if w != zero(T)
@@ -95,6 +96,7 @@ function _hh_kernel!(scores, Vout, P, E, W, N::Int32, nsave::Int32, nsub::Int32,
                     gKn = gK * n2 * n2
                     gNn = gNa * m * m * m * h
                     G   = gKn + gNn + gL
+                    pkNa = max(pkNa, gNn * (E_Na - V)); pkK = max(pkK, gKn * (V - E_K))
 
                     Iavg = zero(T)
                     if ta + hs > tot_wait && ta < tot_wait + stim_d
@@ -107,6 +109,7 @@ function _hh_kernel!(scores, Vout, P, E, W, N::Int32, nsave::Int32, nsub::Int32,
                 end
             end
             scores[i] = isfinite(acc) ? acc : Inf
+            extra[1, i] = pkNa; extra[2, i] = pkK
         end
     end
     return nothing
@@ -120,7 +123,7 @@ mutable struct GPUContext{T}
     nsave::Int; nsub::Int
     dt::T; tot_wait::T; stim_d::T; stim_h::T; stim_dim::T; E_K::T; E_Na::T
     cap::Int
-    Pdev::CuMatrix{T}; sdev::CuVector{Float64}
+    Pdev::CuMatrix{T}; sdev::CuVector{Float64}; extra::CuMatrix{T}
 end
 
 function gpu_context(ap::ActionPotential; T::Type=Float32, nsub::Int=4, capacity::Int=1024)
@@ -130,7 +133,8 @@ function gpu_context(ap::ActionPotential; T::Type=Float32, nsub::Int=4, capacity
     GPUContext{T}(CuArray(T.(ap.AP_val)), CuArray(w), length(ap.time_points), nsub,
                   T(ap.dt), T(ap.tot_wait), T(ap.stim_d), T(ap.stim_h), T(ap.stim_dim),
                   T(nernst(1, 5.4, 143)), T(nernst(1, 145, 9.6)),
-                  capacity, CUDA.zeros(T, _GPU_NPAR, capacity), CUDA.zeros(Float64, capacity))
+                  capacity, CUDA.zeros(T, _GPU_NPAR, capacity), CUDA.zeros(Float64, capacity),
+                  CUDA.zeros(T, 2, capacity))
 end
 
 # Build the (17 x N) per-candidate parameter matrix: base values with the
@@ -388,15 +392,21 @@ function gpu_eval!(ctx::GPUContext{T}, P::Matrix{T}; store::Bool=false) where {T
         ctx.cap  = N
         ctx.Pdev = CUDA.zeros(T, _GPU_NPAR, N)
         ctx.sdev = CUDA.zeros(Float64, N)
+        ctx.extra = CUDA.zeros(T, 2, N)
     end
     copyto!(ctx.Pdev, 1, P, 1, length(P))
     Vout = store ? CUDA.zeros(T, ctx.nsave, N) : CUDA.zeros(T, 1, 1)
     threads = 128
     blocks  = cld(N, threads)
     CUDA.@sync @cuda threads=threads blocks=blocks _hh_kernel!(
-        ctx.sdev, Vout, ctx.Pdev, ctx.E, ctx.W, Int32(N), Int32(ctx.nsave), Int32(ctx.nsub), ctx.dt,
+        ctx.sdev, Vout, ctx.extra, ctx.Pdev, ctx.E, ctx.W, Int32(N), Int32(ctx.nsave), Int32(ctx.nsub), ctx.dt,
         ctx.tot_wait, ctx.stim_d, ctx.stim_h, ctx.stim_dim, ctx.E_K, ctx.E_Na, store)
     scores = Vector{Float64}(undef, N)
     copyto!(scores, 1, ctx.sdev, 1, N)
     return store ? (scores, Array(Vout)) : scores
+end
+
+# Peak |I_Na| and I_K (uA/cm^2) of the most recent gpu_eval! call, as a 2 x N host matrix.
+function gpu_peaks(ctx::GPUContext{T}, N::Int) where {T}
+    h = Matrix{T}(undef, 2, N); copyto!(h, 1, ctx.extra, 1, 2N); return h
 end
