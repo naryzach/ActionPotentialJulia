@@ -19,14 +19,19 @@ using .ActionPotentialModel; const AM = ActionPotentialModel
 using CSV, DataFrames, Statistics, Random, Printf, Sobol, CUDA
 
 const MODE = length(ARGS) >= 1 ? ARGS[1] : "synthetic"
+# "q" = ALSO give every trace its own free stimulus scale (injected charge relative to the cell's capacitance
+# is not standardised in the preparation; the shared-gating fit without it left 6-17 mV residuals).
+const USEQ = length(ARGS) >= 2 && ARGS[2] == "q"
+const TAG  = MODE * (USEQ ? "_q" : "")
 const NOISE = 0.5; const QSTEP = 0.30518
 const names_s  = (:N_7, :N_6, :M_6, :M_7, :M_1, :M_2, :H_1, :H_3, :H_4, :H_5, :H_6)
 const names_all = (names_s..., :g_Na, :g_K)
 const kin = (:N_7, :N_6, :M_6, :M_7, :M_1, :M_2)
-const GNA1 = collect(exp.(range(log(10), log(600), length=14))); const GK1 = collect(exp.(range(log(1), log(200), length=10)))
+const NA_ = USEQ ? 10 : 14; const NK_ = USEQ ? 7 : 10          # coarser (g_Na, g_K) grid when a stimulus-scale grid multiplies the cost
+const GNA1 = collect(exp.(range(log(10), log(600), length=NA_))); const GK1 = collect(exp.(range(log(1), log(200), length=NK_)))
 const GRID1 = [(a, k) for a in GNA1 for k in GK1]; const NG1 = length(GRID1)
 const OFF = [(i, j) for i in -3:3 for j in -3:3]; const NG2 = length(OFF)
-const STEP_A = (log(600) - log(10)) / 13 / 3; const STEP_K = (log(200) - log(1)) / 9 / 3
+const STEP_A = (log(600) - log(10)) / (NA_ - 1) / 3; const STEP_K = (log(200) - log(1)) / (NK_ - 1) / 3
 
 # ------------------------------------------------------------------ real conditions
 Pfit = vcat([CSV.read(joinpath(_ROOT, "Parameter_Files", "Trace", "latest", "Atratus_$(g)_trace_parameters.csv"), DataFrame) for g in ("WT", "P", "EPN")]...)
@@ -76,7 +81,7 @@ end
 T = length(use_idx); lab = glabel[use_idx]
 
 # ------------------------------------------------------------------ objective
-const NPS = MODE == "real" ? 400 : 300
+const NPS = (MODE == "real" && !USEQ) ? 400 : 300
 ctxs = [begin ap = aps[t]; c = AM.gpu_context(ap; nsub=4, capacity=NPS * NG1); c.E = CuArray(datas[k]); c end for (k, t) in enumerate(use_idx)]
 pbuf = [AM.gpu_basematrix(aps[t].params, NPS * NG1, Float32) for t in use_idx]
 function trace_min(k, Xs)               # per-trace inner minimisation for every candidate theta_s (columns of Xs); returns scores, argmin (g_Na, g_K)
@@ -97,7 +102,42 @@ function trace_min(k, Xs)               # per-trace inner minimisation for every
     end
     sc, arg
 end
-hier_scores(Xs) = sum(trace_min(k, Xs)[1] for k in 1:T)
+
+# ---- variant with a per-trace free stimulus scale q (multiplies the fitted foot amplitude, i.e. the injected charge) ----
+const QGRID = (0.5, 0.7, 1.0, 1.4, 2.0); const QREF = (0.84, 1.0, 1.19)
+const GRIDMAT = reduce(hcat, [[a, kk] for (a, kk) in GRID1])
+h0s = [aps[t].stim_h for t in use_idx]
+function trace_min_q(k, Xs)
+    n = size(Xs, 2); ctx = ctxs[k]; P = pbuf[k]; h0 = h0s[k]
+    AM.gpu_setfree!(P, names_all, vcat(repeat(Xs, inner=(1, NG1)), repeat(GRIDMAT, outer=(1, n))))
+    bs = fill(Inf, n); ba = zeros(n); bk = zeros(n); bq = zeros(n)
+    for q in QGRID                                           # stage 1: (g_Na, g_K) grid at each stimulus scale
+        ctx.stim_h = Float32(h0 * q); s = AM.gpu_eval!(ctx, P)
+        for i in 1:n
+            blk = @view s[(i-1)*NG1+1:i*NG1]; m = argmin(blk); v = isnan(blk[m]) ? Inf : blk[m]
+            if v < bs[i]; bs[i] = v; (ba[i], bk[i]) = GRID1[m]; bq[i] = q; end
+        end
+    end
+    best = copy(bs); arg = [(ba[i], bk[i], bq[i]) for i in 1:n]
+    for q in QGRID                                           # stage 2: 7x7 refinement x 3 finer stimulus scales, grouped by best q
+        I = findall(==(q), bq); isempty(I) && continue; m = length(I)
+        X2 = vcat(repeat(Xs[:, I], inner=(1, NG2)), zeros(2, m * NG2))
+        for (ii, i) in enumerate(I), (qq, (da, dk)) in enumerate(OFF)
+            X2[12, (ii-1)*NG2+qq] = clamp(ba[i] * exp(da * STEP_A), 10.0, 600.0); X2[13, (ii-1)*NG2+qq] = clamp(bk[i] * exp(dk * STEP_K), 1.0, 200.0)
+        end
+        AM.gpu_setfree!(P, names_all, X2)
+        for qm in QREF
+            ctx.stim_h = Float32(h0 * q * qm); s = AM.gpu_eval!(ctx, P)
+            for ii in 1:m
+                blk = @view s[(ii-1)*NG2+1:ii*NG2]; mm = argmin(blk); v = isnan(blk[mm]) ? Inf : blk[mm]; i = I[ii]
+                if v < best[i]; best[i] = v; arg[i] = (X2[12, (ii-1)*NG2+mm], X2[13, (ii-1)*NG2+mm], q * qm); end
+            end
+        end
+    end
+    best, arg
+end
+trace_fn(k, Xs) = USEQ ? trace_min_q(k, Xs) : trace_min(k, Xs)
+hier_scores(Xs) = sum(trace_fn(k, Xs)[1] for k in 1:T)
 
 # ------------------------------------------------------------------ outer DE over theta_s
 function box()
@@ -114,9 +154,11 @@ function box()
     end
     lo, hi
 end
-lo, hi = box(); nd = length(names_s); NP = NPS; GENS = MODE == "real" ? 300 : 150
+lo, hi = box(); nd = length(names_s); NP = NPS; GENS = MODE == "real" ? (USEQ ? 250 : 300) : 150
 sob = SobolSeq(lo, hi); X = Matrix{Float64}(undef, nd, NP); for i in 1:NP; X[:, i] = next!(sob); end
 MODE == "synthetic" && (X[:, 1] = θs_true)
+# warm start: best shared parameters of the previous (no stimulus-scale) real-data fit
+USEQ && MODE == "real" && (X[:, 1] = clamp.([75.89, -12.12, -10.88, 5.093, 1.074, -115.0, 0.9203, -32.36, 71.87, -2.01, 194.3], lo, hi))
 t0 = time(); sc = hier_scores(X); trial = similar(X)
 @printf("%s mode: %d traces, %d shared parameters, DE %d x %d gens; initial best %.5g  (%.1f s/generation)\n", MODE, T, nd, NP, GENS, minimum(sc), time() - t0); flush(stdout)
 for g in 1:GENS
@@ -125,8 +167,9 @@ for g in 1:GENS
     g % 25 == 0 && (@printf("  gen %3d  best %.6g  [%.0f s]\n", g, minimum(sc), time() - t0); flush(stdout))
 end
 ib = argmin(sc); θbest = X[:, ib]
-fin = [trace_min(k, reshape(θbest, :, 1)) for k in 1:T]
+fin = [trace_fn(k, reshape(θbest, :, 1)) for k in 1:T]
 gna_est = [f[2][1][1] for f in fin]; gk_est = [f[2][1][2] for f in fin]; tr_score = [f[1][1] for f in fin]
+q_est = USEQ ? [f[2][1][3] for f in fin] : ones(T)
 wsum = [sum(Array(ctxs[k].W)) for k in 1:T]; rms = sqrt.(tr_score ./ wsum)        # weighted RMS residual per trace (mV)
 println("\nbest shared parameters: ", join([@sprintf("%s=%.4g", k, v) for (k, v) in zip(names_s, θbest)], "  "))
 MODE == "synthetic" && println("true shared parameters: ", join([@sprintf("%s=%.4g", k, v) for (k, v) in zip(names_s, θs_true)], "  "))
@@ -138,7 +181,6 @@ function group_effect(gl, x, a, b; B=10_000)    # geometric-mean ratio b/a with 
     (est, quantile(bs, 0.025), quantile(bs, 0.975))
 end
 lg = log.(gna_est)
-CSV.write(joinpath(@__DIR__, "hierarchical_gna_$(MODE).csv"), DataFrame(trace=tnames[use_idx], group=lab, gNa_est=gna_est, gK_est=gk_est, gNa_true=(MODE == "synthetic" ? gna_true : fill(NaN, T))))
 if MODE == "synthetic"
     lt = log.(gna_true); err = lg .- lt
     @printf("\nper-trace log g_Na recovery: correlation %.2f, RMS error %.2f (×/÷ %.2f), median |error| %.2f, bias %+.2f\n", cor(lg, lt), sqrt(mean(err .^ 2)), exp(sqrt(mean(err .^ 2))), median(abs.(err)), mean(err))
@@ -159,6 +201,11 @@ else
     # g_Na under shared gating vs the (non-identifiable) single-trace fits
     @printf("  correlation of log g_Na (shared-gating) with log g_Na (single-trace fit): %.2f\n", cor(lg, log.([fitrows[t].g_Na for t in use_idx])))
     @printf("  g_Na SD across traces within genotype (log): %s\n", join([@sprintf("%s %.2f", g, std(lg[lab .== g])) for g in ("WT", "P", "EPN")], "  "))
+    if USEQ
+        @printf("  fitted stimulus scale q (×fitted foot amplitude): median %.2f, range [%.2f, %.2f]; by genotype %s\n", median(q_est), minimum(q_est), maximum(q_est),
+                join([@sprintf("%s %.2f", g, median(q_est[lab .== g])) for g in ("WT", "P", "EPN")], "  "))
+        @printf("  correlation of log q with fitted-RMP: %.2f   with log g_Na: %.2f\n", cor(log.(q_est), [aps[t].params.RMP for t in use_idx]), cor(log.(q_est), lg))
+    end
 end
-CSV.write(joinpath(@__DIR__, "hierarchical_gna_$(MODE).csv"), DataFrame(trace=tnames[use_idx], group=lab, gNa_est=gna_est, gK_est=gk_est, rms_mV=rms,
+CSV.write(joinpath(@__DIR__, "hierarchical_gna_$(TAG).csv"), DataFrame(trace=tnames[use_idx], group=lab, gNa_est=gna_est, gK_est=gk_est, q_scale=q_est, rms_mV=rms,
           gNa_true=(MODE == "synthetic" ? gna_true : fill(NaN, T))))

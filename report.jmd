@@ -1087,6 +1087,26 @@ $\bar g_K$, 0.74 $N_6$, 0.62 $M_1$), largely because they absorb each trace's re
 consistent under one gating curve, so the pooling assumption fails and the EPN/WT ratio 0.75 [0.55, 1.02] that this fit returns is
 not reported as a result (`analysis/shared_gating_diagnostics.jl`).
 
+**Giving each trace its own stimulus scale improves the fit but loses the identifiability.** The same hierarchical fit with a
+third per-trace parameter, a multiplier on the fitted foot amplitude (the injected charge relative to cell capacitance is not
+standardised in the preparation; `analysis/hierarchical_gna.jl real q`):
+
+| | shared gating | shared gating + per-trace stimulus scale | each trace's own fit |
+|---|---|---|---|
+| weighted RMS residual, median (range) | 9.3 mV (6.0–17.5) | **3.6 mV (1.3–20.4)** | 1.1 mV (0.4–4.0) |
+| traces above 4 mV | 30 / 30 | 11 / 30 | 1 / 30 |
+
+The residual improves in 28 of 30 traces and the shared parameters move away from most of their bounds. But the fitted scale spans
+0.42–2.38 (median 1.7; 6 traces at the upper limit of the search, 1 at the lower) and trades off against $\bar g_{Na}$
+(correlation of their logs $-0.74$). Per-trace $\bar g_{Na}$ again spans 16–516 mS/cm², with a within-genotype SD of ≈0.9–1.1 in
+log units, and correlates 0.86 with the non-identifiable single-trace values: **pooling no longer pins it down.** EPN/WT = 0.94
+(95% CI 0.39–2.29), which is uninformative. The misfit is concentrated in EPN (6 of 10 above 4 mV; four above 8 mV, including the
+trace with the −36.8 mV resting potential).
+
+Limits of this run: the optimiser was still improving at its last generation, the scale range truncates some traces, and the
+variant was not first validated on synthetic data, so it is not known whether the lost identifiability is inherent to adding the
+scale or comes from the remaining misfit.
+
 ## The voltage-of-steepest-upstroke lead is not a conductance effect
 
 In the simulated population a 30% $\bar g_{Na}$ *reduction* moves the voltage of the steepest upstroke by **−4 mV** (−3.6 to −4.2 mV
@@ -1407,7 +1427,8 @@ produce detectable, parameter-level differences.
    quantity the genotypes do not differ detectably (EPN/WT 1.06, 95% CI ≈0.8–1.4; P/WT 1.29, ≈0.9–1.9), and the CI excludes the ≈30% EPN
    reduction expected from the expressed channel's unitary conductance, unless channel density compensates. Pooling traces would identify
    $\bar g_{Na}$ in an idealised world (profile steepness ×1.4 → ×14 for 1 → 9 traces) but fails on the real recordings (shared-gating RMS
-   9.3 vs 1.1 mV) because the per-trace gating estimates differ far beyond their uncertainty. **Resolving $\bar g_{Na}$ needs the
+   9.3 vs 1.1 mV) because the per-trace gating estimates differ far beyond their uncertainty; a per-trace stimulus scale lowers
+   that to 3.6 mV but then trades off against $\bar g_{Na}$, which is no longer pinned down. **Resolving $\bar g_{Na}$ needs the
    inactivation curve measured (voltage clamp or a holding-potential series on the same preparations); resolving a 30% genotype
    difference in the identifiable conductance needs ≈20–30 matched-acquisition traces per genotype.**
    *Reproducibility:* `analysis/identifiable_combinations.jl`, `sbi_information.jl`, `rest_available_conductance.jl`,
