@@ -126,12 +126,17 @@ mutable struct GPUContext{T}
     Pdev::CuMatrix{T}; sdev::CuVector{Float64}; extra::CuMatrix{T}
 end
 
-function gpu_context(ap::ActionPotential; T::Type=Float32, nsub::Int=4, capacity::Int=1024)
-    masks = _score_masks(ap.tot_wait, ap.time_points, ap.dt, ap.stabil_time, length(ap.trace_data))
-    w = zeros(T, length(ap.time_points))
+# `stride` > 1 simulates and scores on every stride-th sample only (time step stride*dt). The
+# kernel's cost is proportional to the number of time steps, so this is for the SEARCH on finely
+# sampled (200 kHz) recordings; final scores are always recomputed by the CPU on every sample.
+function gpu_context(ap::ActionPotential; T::Type=Float32, nsub::Int=4, capacity::Int=1024, stride::Int=1)
+    idx = 1:stride:length(ap.time_points)
+    time_points = ap.time_points[idx]; dt = ap.dt * stride
+    masks = _score_masks(ap.tot_wait, time_points, dt, ap.stabil_time, cld(length(ap.trace_data), stride))
+    w = zeros(T, length(idx))
     w[masks.idx_quiet] .= one(T); w[masks.idx_peak] .= T(5); w[masks.idx_post_peak] .= one(T)
-    GPUContext{T}(CuArray(T.(ap.AP_val)), CuArray(w), length(ap.time_points), nsub,
-                  T(ap.dt), T(ap.tot_wait), T(ap.stim_d), T(ap.stim_h), T(ap.stim_dim),
+    GPUContext{T}(CuArray(T.(ap.AP_val[idx])), CuArray(w), length(idx), nsub,
+                  T(dt), T(ap.tot_wait), T(ap.stim_d), T(ap.stim_h), T(ap.stim_dim),
                   T(nernst(1, 5.4, 143)), T(nernst(1, 145, 9.6)),
                   capacity, CUDA.zeros(T, _GPU_NPAR, capacity), CUDA.zeros(Float64, capacity),
                   CUDA.zeros(T, 2, capacity))
@@ -222,7 +227,7 @@ function gpu_de_search!(ap::ActionPotential, opt_param_names::Tuple;
                         popsize::Int = 0, generations::Int = 300, patience::Int = 40,
                         tol::Float64 = 1e-6, bounds::Union{NamedTuple,Nothing} = nothing,
                         range::Float64 = 0.9, nsub::Int = 4, seed::Int = 20260930,
-                        topk::Int = 16, verbose::Bool = true, T::Type = Float32)
+                        topk::Int = 16, verbose::Bool = true, T::Type = Float32, stride::Int = 1)
     nd = length(opt_param_names)
     NP = popsize > 0 ? popsize : max(4096, 1000 * nd)
     base = ap.params
@@ -240,7 +245,7 @@ function gpu_de_search!(ap::ActionPotential, opt_param_names::Tuple;
         end
     end
 
-    ctx  = gpu_context(ap; T=T, nsub=nsub, capacity=NP)
+    ctx  = gpu_context(ap; T=T, nsub=nsub, capacity=NP, stride=stride)
     Pbuf = gpu_basematrix(base, NP, T)
     evalpop(X) = (gpu_setfree!(Pbuf, opt_param_names, X); s = gpu_eval!(ctx, Pbuf);
                   map!(v -> isnan(v) ? Inf : v, s, s); s)
@@ -307,7 +312,7 @@ function gpu_cmaes_refine!(ap::ActionPotential, opt_param_names::Tuple, x0::Name
                            lambda::Int = 2000, generations::Int = 300, sigma0::Float64 = 0.03,
                            bounds::Union{NamedTuple,Nothing} = nothing, range::Float64 = 0.9,
                            nsub::Int = 4, seed::Int = 20260930, verbose::Bool = true, T::Type = Float32,
-                           ctx::Union{Nothing,GPUContext} = nothing)
+                           ctx::Union{Nothing,GPUContext} = nothing, stride::Int = 1)
     n    = length(opt_param_names)
     base = ap.params
     rng  = MersenneTwister(seed + 1)
@@ -324,7 +329,7 @@ function gpu_cmaes_refine!(ap::ActionPotential, opt_param_names::Tuple, x0::Name
     end
     span  = ub .- lb
     toX(u) = lb .+ span .* u                       # u in [0,1]^n  ->  parameter space
-    ctx === nothing && (ctx = gpu_context(ap; T=T, nsub=nsub, capacity=lambda))
+    ctx === nothing && (ctx = gpu_context(ap; T=T, nsub=nsub, capacity=lambda, stride=stride))
     Pbuf = gpu_basematrix(base, max(lambda, 1), T)
     evalU(U) = (gpu_setfree!(Pbuf, opt_param_names, lb .+ span .* U);
                 s = gpu_eval!(ctx, size(U, 2) == size(Pbuf, 2) ? Pbuf : Pbuf[:, 1:size(U, 2)]);

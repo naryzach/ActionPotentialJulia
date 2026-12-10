@@ -932,14 +932,17 @@ function gpu_global_search!(ap::ActionPotential, opt_param_names::Tuple;
     # see analysis/gpu_kernel_validation.jl). The exact CPU solver has the final say below.
     NP   = max(16_000, 3000 * length(opt_param_names))
     gens = max(60, cld(eval_budget, NP) - 1)
+    # 200 kHz recordings are searched on every 4th sample (0.02 ms steps, like the 50 kHz ones):
+    # half the GPU time, and equal or better final fits (analysis/gpu_stage_timing.jl).
+    stride = max(1, round(Int, 0.02 / ap.dt))
     res  = gpu_de_search!(ap, opt_param_names; popsize=NP, generations=gens, nsub=1,
-                          bounds=bounds, range=range, verbose=verbose)
+                          bounds=bounds, range=range, verbose=verbose, stride=stride)
 
     # CMA-ES refinement of the best DE basin(s) (follows the g_Na/g_K ridge)
     pool = copy(res["candidates"])
     for c in res["candidates"][1:min(refine_top, length(res["candidates"]))]
         r = gpu_cmaes_refine!(ap, opt_param_names, c; lambda=8000, nsub=2, bounds=bounds,
-                              range=range, verbose=verbose)
+                              range=range, verbose=verbose, stride=stride)
         pushfirst!(pool, r["par"])
     end
 
