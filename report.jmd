@@ -7,7 +7,7 @@ date: "2026"
 # Introduction
 
 Tetrodotoxin (TTX) is a potent neurotoxin produced by newts of the genus *Taricha* that blocks voltage-gated sodium (Nav) channels.
-Garter snakes (*Thamnophis sirtalis*) in regions where they co-occur with *Taricha* have evolved striking resistance to TTX through
+Garter snakes (*Thamnophis* spp.; the recordings analysed here are from *T. atratus*) in regions where they co-occur with *Taricha* have evolved striking resistance to TTX through
 amino acid substitutions in skeletal-muscle Nav channels (Nav1.4, encoded by *SCN4A*) [1,2].
 These substitutions alter channel gating kinetics and reduce TTX binding affinity, allowing snakes to survive toxic prey [3,4].
 
@@ -31,6 +31,10 @@ clinical diagnostics.
 
 **Secondary goal:** Determine whether the full set of HH parameters (rate constants for $m$, $h$, and $n$ gates) can distinguish
 the three genotypes, enabling classification of an unknown AP trace without prior knowledge of the snake's genotype.
+
+**Update, December 2026.** The recordings turn out to be *conducted* action potentials, which the
+injected-pulse stimulus model used in most of this report does not describe. See the section
+*The action potentials are conducted* before reading the fitted parameters.
 
 ---
 
@@ -710,11 +714,7 @@ if sim_data !== nothing
         row = filter(r -> r.group == gname, avg)
         if nrow(row) > 0
             full_p = merge(par_0, NamedTuple(row[1, :]))
-            # plot_alpha_beta has a known, environment-sensitive GR-backend
-            # rendering bug on some Plots.jl/GR versions (a BoundsError deep in
-            # GR's segment-drawing code, seemingly triggered by module load
-            # order rather than the data) — catch it so the report still
-            # compiles cleanly rather than embedding a raw stacktrace.
+            # Keep the report compiling if this one figure fails to render.
             try
                 fig = ActionPotentialPlots.plot_alpha_beta(full_p, gname)
                 savefig(fig, joinpath(images_dir, "alpha_beta_$(gname).png"))
@@ -1129,6 +1129,96 @@ until recordings with matched acquisition say otherwise.
 **What would remove them:** voltage-clamp (or a holding-potential series) on the same preparations to measure $h_\infty(V)$ and
 $I_{Na}$ directly; matched acquisition across genotypes; ≈20–30 traces per genotype. With those, $\bar g_{Na}\,h_\infty$ (±11% per
 trace today) is already precise enough for the comparison.
+
+---
+
+# The action potentials are conducted: what that changes
+
+*Added December 2026. Everything in this section comes from exploratory scripts in `analysis/`; the
+fitting pipeline described above has not been changed.*
+
+## The evidence
+
+![Foot of every action potential on a log scale](report_images/conduction_foot_physics.png)
+
+The foot of each trace is exponential: a three-parameter exponential fits it as well as a
+four-parameter power law (median RMS 0.467 vs 0.461 mV, about the noise floor). An exponential foot
+is what a **travelling** action potential produces, because it is charged by current flowing from the
+already-active membrane next to it. Notes in the data files also mention cropping away a stimulus
+artefact, so the fibres were stimulated at a distance from the electrode.
+
+At the recording site a travelling wave obeys $C\dot V = \tau C \ddot V - I_{ion}$, so
+
+$$\frac{I_{ion}}{C} = \tau \ddot V - \dot V$$
+
+where $\tau$ is the time constant of the exponential foot (genotype geometric means 0.16 to 0.23 ms). Two things
+follow.
+
+1. The drive at the electrode is the fibre's own axial current, $\tau C \ddot V$, not an injected
+pulse of fixed charge. **The stimulus model used above does not match these recordings.**
+2. The ionic current can be read off the waveform with no stimulus model, no conductance fit and no
+knowledge of fibre size.
+
+## Check on simulated fibres
+
+Cable simulations (160 compartments, known conductances and gating, with the data's noise and ADC
+step), processed exactly like the recordings: 120 cases, gating unknown to the fit.
+
+| quantity | recovered? | typical error |
+|---|---|---|
+| peak Na⁺ current per capacitance (fitted) | yes, $R^2$ = 0.99 | 4% |
+| peak inward current, $\tau\ddot V - \dot V$ (no fit) | yes, $R^2$ = 0.94 | 9% |
+| $\bar g_{Na}$, $\bar g_{Na} h_\infty$, $\bar g_K$ | no, they trade off with the gating | factors of several |
+
+When the true gating is supplied, $\bar g_{Na} h_\infty(V_{rest})$ is recovered to 3%. What is missing
+is knowledge of the gating, not signal. This **supersedes** the earlier statement in this report that
+$\bar g_{Na} h_\infty$ is identifiable from a single trace: that result relied on the injected-pulse
+stimulus model.
+
+The fitted method is a regression. The gates are driven by the **measured** voltage, which leaves the
+three conductances as linear unknowns, so each candidate set of gating constants needs a single pass
+and nothing can become unstable. On the GPU all 30 traces are searched together in a few seconds.
+
+![Measured ionic current and fitted components, six traces](report_images/conduction_current_fits.png)
+
+## What the recordings give
+
+Each trace fitted on its own leaves a residual at the noise level (median 1.08 times noise).
+
+| peak current per capacitance | P / WT (95% CI) | EPN / WT (95% CI) |
+|---|---|---|
+| no fit, $\tau\ddot V - \dot V$ | 1.30 (1.06 to 1.59), p = 0.03 | 1.10 (0.83 to 1.43), p = 0.54 |
+| fitted Na⁺ current | 1.31 (1.03 to 1.66), p = 0.06 | 1.17 (0.87 to 1.55), p = 0.35 |
+| 200 kHz recordings only, no fit | 1.15, p = 0.23 (6 vs 9) | 1.34, p = 0.06 (3 vs 9) |
+
+* There is **no sign of a smaller Na⁺ current in EPN fibres.** A preprint recording the EPN channel
+(rat Nav1.4 carrying the snake mutations) reports about 30% lower conductance with unchanged
+activation and inactivation
+([del Carlo et al. 2023](https://doi.org/10.1101/2023.12.08.570760)). In the cable simulations a 30%
+cut lowers the peak inward current by 16 to 23%, which is at or beyond the bottom of the interval.
+Leaving out the depolarised fibres (one rests at −42 mV) moves EPN/WT *up*, to between 1.2 and 1.3.
+* P fibres look about 30% higher than WT, but most of the difference disappears within one sampling
+rate, so it cannot be separated from the recording batch.
+* With the present spread (SD of log current 0.31), detecting a 20% difference needs about 30 fibres
+per genotype recorded at one temperature and sampling rate. A 30% difference needs about 12.
+
+## Can one set of channel kinetics serve all traces?
+
+Sharing the gating constants across traces, with conductances and a temperature factor still free per
+trace, would pin down $\bar g_{Na}h_\infty(V_{rest})$: on simulated cohorts that truly share their
+gating it is recovered to 4–12%, against 43–118% one trace at a time ($\bar g_{Na}$ alone stays
+unreliable, 4–53%). On the recordings it does not yet work. The common fit leaves a median residual of
+1.85 times noise (simulated cohorts: 1.3 to 1.9) but assigns almost no Na⁺ current to a few traces, so
+the shared gating is plainly wrong for those. Grouping the traces by genotype, one gating set per
+genotype, fits no better than grouping them at random within sampling rate (permutation p = 0.77), so
+there is no detectable genotype-specific gating either.
+
+## What would settle it
+
+* Measure $h_\infty(V)$ on the same fibres (a holding-potential or prepulse series). With the gating
+known, $\bar g_{Na}h_\infty$ is recoverable from each action potential.
+* Record every genotype at the same bath temperature and sampling rate, and note the temperature.
+* Record at two sites on a fibre: the conduction velocity gives an independent check on $\tau$.
 
 ---
 

@@ -9,7 +9,18 @@
 #
 # Run the traces and group workflows first so the report has data to display.
 
-using Weave, Dates
+using Weave, Dates, Base64
+
+# Figures included in report.jmd with Markdown image links would be broken once the HTML sits in
+# Notebook/ or is sent to someone: embed them, so the report is a single self-contained file.
+function inline_report_images!(html_path)
+    html = read(html_path, String)
+    html = replace(html, r"src=\"report_images/[^\"]+\.png\"" => function (m)
+        file = joinpath(pwd(), m[6:end-1])
+        isfile(file) ? "src=\"data:image/png;base64," * base64encode(read(file)) * "\"" : String(m)
+    end)
+    write(html_path, html)
+end
 
 function main_report(; format::Symbol = :auto)
     println("\n--- Starting: Report Generation ---")
@@ -48,6 +59,7 @@ function main_report(; format::Symbol = :auto)
     println("\nCompiling to HTML: $out_path_html")
     try
         weave(input_jmd, doctype="md2html", out_path=out_path_html)
+        inline_report_images!(out_path_html)
         println("\nHTML report saved to: $out_path_html")
         println("Open in a browser or convert to PDF with:")
         println("  chromium --headless --print-to-pdf=$out_path_html $out_path_html")
