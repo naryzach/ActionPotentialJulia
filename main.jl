@@ -5,6 +5,11 @@
 # ── CPU-only (local, 8 cores) ──────────────────────────────────────────────
 #   julia -t 8 main.jl --workflow traces --cores 8
 #
+# Those commands (and the GPU one below) apply to --model injected. The default,
+# --model conducted, treats the recordings as conducted action potentials and uses
+# the GPU automatically when there is one:
+#   julia -t 8 --project=. main.jl -w traces        # fits + genotype statistics
+#
 # ── GPU (recommended when a CUDA GPU is available) ────────────────────────
 #   julia -t 8 main.jl --workflow traces --cores 8 --gpu
 #
@@ -36,11 +41,13 @@ using ArgParse, Distributed, Dates, JSON3
 include("config.jl")
 include("ActionPotential.jl")
 using .ActionPotentialModel
+include("conducted.jl")          # --model conducted (needs ActionPotentialModel)
 include("worker_functions.jl")   # defines fit_trace / run_group_fit before callers
 
 include("workflow_read_traces.jl")
 include("workflow_group_trace.jl")
 include("workflow_report.jl")
+include("workflow_conducted.jl")
 
 # ---------------------------------------------------------------------------
 # Load optional user-tuned initial parameters (from interactive_sliders.jl)
@@ -69,6 +76,10 @@ function parse_commandline()
         "--workflow", "-w"
             help     = "Workflow: 'traces', 'group', or 'report'"
             required = true
+        "--model", "-m"
+            help     = "'conducted' (default): the recordings are conducted action potentials (see report); " *
+                       "'injected': the earlier injected-pulse single-compartment fit"
+            default  = "conducted"
         "--cores", "-c"
             help     = "Distributed worker processes for pmap (one trace per worker)"
             arg_type = Int
@@ -96,6 +107,16 @@ function main()
     cores        = args["cores"]
     use_gpu      = args["gpu"]
     num_traj     = args["trajectories"]
+    model        = args["model"]
+    model in ("conducted", "injected") || error("--model must be 'conducted' or 'injected'")
+
+    if model == "conducted" && workflow in ["traces", "group"]
+        gpu = ConductedAP.CUDA.functional()
+        gpu || println("No CUDA GPU found: fitting on the CPU with fewer samples (use -t 8 or more).")
+        workflow == "traces" ? main_conducted_traces(; gpu=gpu) : main_conducted_group()
+        println("\nFinished.")
+        return
+    end
 
     if use_gpu
         println("GPU mode enabled — GPU global search (~$(num_traj) evaluations/trace), " *

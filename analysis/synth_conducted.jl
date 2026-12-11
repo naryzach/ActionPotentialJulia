@@ -36,6 +36,8 @@ function make_case(rng; sigma=0.4, tries=40)
         (0.07 <= f.tau <= 0.45 && 80 <= q.max_dvdt <= 700) || continue
         ipk = argmax(v)
         return (; c..., t=t, v=s, vclean=v, itrue=it, tau_foot=f.tau, I_in_true=-minimum(it[1:ipk]),
+                I_Na_true=-minimum(r.iNa[i1:i2]), g_open_true=r.gopen[i1 - 1 + argmin(r.iNa[i1:i2])],   # g open at peak current
+                tau_true=r.tau,
                 max_dvdt=q.max_dvdt, sigma=sigma)
     end
     nothing

@@ -20,6 +20,11 @@ include(joinpath(_ROOT, "config.jl"))
 include(joinpath(_ROOT, "ActionPotential.jl"))
 using .ActionPotentialModel
 const APM = ActionPotentialModel
+include(joinpath(_ROOT, "conducted.jl"))
+const AM = ActionPotentialModel                       # name used by analysis/cable.jl
+include(joinpath(_ROOT, "analysis", "cable.jl"))      # 1-D cable simulator (conducted APs with known truth)
+using Random, LinearAlgebra, Statistics
+const CA = ConductedAP
 
 @testset "ActionPotentialJulia" begin
 
@@ -262,6 +267,54 @@ const APM = ActionPotentialModel
         else
             @test_skip false   # no functional CUDA device / data file in this environment
         end
+    end
+
+    @testset "conducted AP: bounded least squares matches coordinate descent" begin
+        function check()
+            rng = Xoshiro(4); worst = 0.0
+            for _ in 1:400
+                X = randn(rng, 40, 3) .* [exp(2randn(rng)) exp(2randn(rng)) exp(2randn(rng))]
+                y = X * [800rand(rng) - 100, 300rand(rng) - 50, 9rand(rng) - 1] .+ 10randn(rng, 40)
+                A = X'X; b = X'y
+                gain, = CA.nnls3(A[1,1], A[1,2], A[1,3], A[2,2], A[2,3], A[3,3], b[1], b[2], b[3])
+                g = zeros(3); u = [CA.GMAX_NA, CA.GMAX_K, CA.GMAX_L]
+                for _ in 1:3000, k in 1:3
+                    g[k] = clamp(g[k] + (b[k] - dot(view(A, :, k), g)) / A[k, k], 0.0, u[k])
+                end
+                ref = 2dot(g, b) - dot(g, A * g)
+                worst = max(worst, (ref - gain) / max(abs(ref), 1e-9))
+            end
+            worst
+        end
+        @test check() < 1e-3
+    end
+
+    @testset "conducted AP: recovers a simulated cable fibre; GPU agrees with CPU; fit() runs" begin
+        p = merge(par_0, (g_Na = 160.0, g_K = 36.0, g_Leak = 0.3))
+        r = cable_ap(p; RMP=-72.0, phi=0.3, T=14.0)
+        i1 = findfirst(>(-71.0), r.v) - 50; i2 = argmax(r.v) + 250
+        t = r.t[i1:i2]; v = r.v[i1:i2]
+        pr = CA.prepare(t, v)
+        @test 0.9 < pr.tau / r.tau < 1.1                             # exponential foot gives tau
+        th = CA.theta_of(p; phi=0.3, tau_ratio=r.tau / pr.tau)
+        o = CA.Evaluator([pr]; gpu=false)(reshape(th, :, 1), Int32[1])
+        @test sqrt(o[13, 1] / pr.n) < 0.3                            # mV: noise-free fibre, true kinetics
+        @test 0.95 < o[10, 1] / p.g_Na < 1.05
+        k = argmin(r.iNa[i1:i2])
+        @test 0.97 < -o[10, 1] * o[8, 1] / -r.iNa[i1-1+k] < 1.03     # peak Na current
+        if CA.CUDA.functional()
+            rng = Xoshiro(2); lb, ub = CA.prior_box(par_bounds)
+            P = hcat(th, [th .+ 0.02 .* (ub .- lb) .* randn(rng, length(th)) for _ in 1:63]...)
+            a = CA.Evaluator([pr]; gpu=false)(P, fill(Int32(1), 64)); b = CA.Evaluator([pr]; gpu=true)(P, fill(Int32(1), 64))
+            @test median(abs.(b[13, :] .- a[13, :]) ./ max.(a[13, :], 1.0)) < 0.02
+        end
+        tiny = (particles=64, moves=4, rejuvenate=20, draws=4, thin=4, de_gens=40)
+        f = CA.fit([pr], par_bounds; gpu=false, settings=tiny, replicas=1)[1]
+        for q in CA.QUANTITIES
+            x = getfield(f, q)
+            @test x.lo <= x.median <= x.hi
+        end
+        @test 0.7 < f.I_Na.median / -r.iNa[i1-1+k] < 1.3             # tiny sampler: loose check
     end
 
 end
