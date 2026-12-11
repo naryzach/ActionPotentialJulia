@@ -38,6 +38,19 @@ ActionPotentialJulia/
     └── Atratus_EPN.csv
 ```
 
+## Two models
+
+`main.jl` takes `--model` (or `-m`):
+
+| model | what it assumes | commands |
+|---|---|---|
+| `conducted` (default) | the recordings are **conducted** action potentials (their feet are exponential): the wave equation `tau V'' - V' = I_ion/C` replaces any stimulus, and each fibre gets a posterior with intervals | `julia -t 8 --project=. main.jl -w traces` (fits and genotype statistics; GPU used automatically, CPU fallback), `-w group` (statistics only) |
+| `injected` | the earlier single-compartment fit with an injected current pulse | `julia -t 8 --project=. main.jl -m injected -w traces --cores 8 --gpu` |
+
+Conducted-model results are written to `Parameter_Files/Conducted/latest/`. One action potential
+determines peak Na current, the open Na conductance at that instant and `g_Na h_inf(rest)`, but not
+`g_Na` itself (see the report). The Quick Start below describes the `injected` workflows.
+
 ## Quick Start
 
 ### 1. Interactive parameter tuning (recommended first step)

@@ -33,8 +33,8 @@ clinical diagnostics.
 the three genotypes, enabling classification of an unknown AP trace without prior knowledge of the snake's genotype.
 
 **Update, December 2026.** The recordings turn out to be *conducted* action potentials, which the
-injected-pulse stimulus model used in most of this report does not describe. See the section
-*The action potentials are conducted* before reading the fitted parameters.
+injected-pulse stimulus model used in most of this report does not describe. The pipeline now fits them
+as conducted action potentials by default: see the section *The action potentials are conducted*.
 
 ---
 
@@ -1132,93 +1132,138 @@ trace today) is already precise enough for the comparison.
 
 ---
 
-# The action potentials are conducted: what that changes
+# The action potentials are conducted: the model used now
 
-*Added December 2026. Everything in this section comes from exploratory scripts in `analysis/`; the
-fitting pipeline described above has not been changed.*
+*Added December 2026. This is now the default model (`main.jl --model conducted`). The
+injected-pulse pipeline described in the earlier sections is unchanged and available with
+`--model injected`.*
 
-## The evidence
+## Why
 
 ![Foot of every action potential on a log scale](report_images/conduction_foot_physics.png)
 
 The foot of the traces is exponential: a three-parameter exponential fits it as well as or better
-than a four-parameter power law in 27 of 30 traces, and overall they are level (median RMS 0.467 vs 0.461 mV, about the noise floor). An exponential foot
-is what a **travelling** action potential produces, because it is charged by current flowing from the
-already-active membrane next to it. Notes in the data files also mention cropping away a stimulus
-artefact, so the fibres were stimulated at a distance from the electrode.
+than a four-parameter power law in 27 of 30 traces. An exponential foot is what a **travelling**
+action potential produces, because it is charged by current from the already-active membrane next to
+it, and notes in the data files mention cropping away a stimulus artefact. At the recording site a
+travelling wave obeys
 
-At the recording site a travelling wave obeys $C\dot V = \tau C \ddot V - I_{ion}$, so
+$$\tau \ddot V - \dot V = \frac{I_{ion}}{C}$$
 
-$$\frac{I_{ion}}{C} = \tau \ddot V - \dot V$$
+where $\tau$ is the time constant of the foot. The drive at the electrode is therefore the fibre's own
+axial current, not an injected pulse of fixed charge.
 
-where $\tau$ is the time constant of the exponential foot (genotype geometric means 0.16 to 0.23 ms). Two things
-follow.
+## How each recording is fitted
 
-1. The drive at the electrode is the fibre's own axial current, $\tau C \ddot V$, not an injected
-pulse of fixed charge. **The stimulus model used above does not match these recordings.**
-2. The ionic current can be read off the waveform with no stimulus model, no conductance fit and no
-knowledge of fibre size.
+* The gates are driven by the measured voltage; the equation above is then solved for the model
+  voltage (a stable, fourth-order boundary-value solve), which is linear in the three conductances,
+  so they are found by bounded least squares for every candidate set of gating constants.
+* $\tau$ is fitted, starting from the foot estimate. The noise level is integrated out.
+* Each fibre gets a posterior distribution (sequential Monte Carlo, four independent copies weighted
+  by how much of the posterior each found), so every number has a 90% interval.
+* Priors: the model's physiological bounds, and potassium channels activating at least three times
+  more slowly than sodium channels. Without the second, a family of solutions appears in which a huge
+  sodium current is cancelled by potassium current that opens just as fast.
 
-## Check on simulated fibres
+All 30 recordings take about a minute on the GPU.
 
-Cable simulations (160 compartments, known conductances and gating, with the data's noise and ADC
-step), processed exactly like the recordings: 120 cases, gating unknown to the fit.
+## What one action potential determines
 
-| quantity | recovered? | typical error |
-|---|---|---|
-| peak Na⁺ current per capacitance (fitted) | yes, $R^2$ = 0.99 | 4% |
-| peak inward current, $\tau\ddot V - \dot V$ (no fit) | yes, $R^2$ = 0.94 | 9% |
-| $\bar g_{Na}$, $\bar g_{Na} h_\infty$, $\bar g_K$ | no, they trade off with the gating | factors of several |
+Simulated cable fibres with known answers, processed exactly like the recordings
+(`analysis/conducted_robustness.jl`, 60 fibres per row).
 
-When the true gating is supplied, $\bar g_{Na} h_\infty(V_{rest})$ is recovered to 3%. What is missing
-is knowledge of the gating, not signal. This **supersedes** the earlier statement in this report that
-$\bar g_{Na} h_\infty$ is identifiable from a single trace: that result relied on the injected-pulse
-stimulus model.
+| quantity | typical error, equations match | truth inside 90% interval | typical error, squid-type channel equations (coverage) |
+|---|---|---|---|
+| peak Na⁺ current per capacitance | 3% | 98% | 7% (85%) |
+| open Na⁺ conductance at that instant | 3% | 97% | 16% (83%) |
+| available conductance $\bar g_{Na}h_\infty(V_{rest})$ | 12% | 93% | 19% (85%) |
+| $\bar g_{Na}$ | factor of 3: not determined | | |
 
-The fitted method is a regression. The gates are driven by the **measured** voltage, which leaves the
-three conductances as linear unknowns, so each candidate set of gating constants needs a single pass
-and nothing can become unstable. On the GPU all 30 traces are searched together in a few seconds.
+The first three also hold with $m^2h$ activation, with the recording site close to the stimulus and
+with slow baseline drift (errors of 3 to 15%). The intervals include extra width, calibrated on
+fibres with known answers, because the posterior alone was too narrow.
 
-![Measured ionic current and fitted components, six traces](report_images/conduction_current_fits.png)
+**$\bar g_{Na}$ needs one more measurement.** If $h_\infty$ at the resting potential were measured on the
+same fibre (a prepulse protocol), then (`analysis/conducted_design.jl`):
 
-## What the recordings give
+| error of the $h_\infty(V_{rest})$ measurement | resulting error in $\bar g_{Na}$ |
+|---|---|
+| not measured | about a factor of 3 |
+| 20% | 18% |
+| 10% | 13% |
+| 5% | 14% |
 
-Each trace fitted on its own leaves a residual at the noise level (median 1.08 times noise).
+## Results for the recordings
 
-| peak current per capacitance | P / WT (95% CI) | EPN / WT (95% CI) |
-|---|---|---|
-| no fit, $\tau\ddot V - \dot V$ | 1.30 (1.06 to 1.59), p = 0.03 | 1.10 (0.83 to 1.43), p = 0.54 |
-| fitted Na⁺ current | 1.31 (1.03 to 1.66), p = 0.06 | 1.17 (0.87 to 1.55), p = 0.35 |
-| 200 kHz recordings only, no fit | 1.15, p = 0.23 (6 vs 9) | 1.34, p = 0.06 (3 vs 9) |
+```julia; echo=false
+conducted_dir_r = joinpath(pwd(), "Parameter_Files", "Conducted", "latest")
+if isfile(joinpath(conducted_dir_r, "group_statistics.csv"))
+    for f in ("genotype_comparison.png", "currents_WT.png", "currents_P.png", "currents_EPN.png")
+        cp(joinpath(conducted_dir_r, f), joinpath(images_dir, "conducted_" * f); force=true)
+    end
+    gs = CSV.read(joinpath(conducted_dir_r, "group_statistics.csv"), DataFrame)
+    names_q = Dict("I_Na" => "peak Na current / C", "g_open" => "open Na conductance / C",
+                   "g_avail" => "available Na conductance / C", "peak_inward" => "peak inward current / C (no fit)")
+    io = IOBuffer()
+    println(io, "| quantity | ratio to WT | 95% interval | p | 200 kHz recordings only (p) |\n|---|---|---|---|---|")
+    for r in eachrow(gs)
+        @printf(io, "| %s, %s | %.2f | %.2f to %.2f | %.3f | %.2f (%.3f) |\n", names_q[r.quantity], r.comparison, r.ratio,
+                r.ci_lo, r.ci_hi, r.p, r.ratio_200kHz, r.p_200kHz)
+    end
+    display(Markdown.parse(String(take!(io))))
+else
+    display(Markdown.parse("*No results yet: run `julia --project=. main.jl -w traces`.*"))
+end
+```
 
-* There is **no sign of a smaller Na⁺ current in EPN fibres.** A preprint recording the EPN channel
-(rat Nav1.4 carrying the snake mutations) reports about 30% lower conductance with unchanged
-activation and inactivation
-([del Carlo et al. 2023](https://doi.org/10.1101/2023.12.08.570760)). In the cable simulations a 30%
-cut lowers the peak inward current by 16 to 23%, which is at or beyond the bottom of the interval.
-Leaving out the depolarised fibres (one rests at −42 mV) moves EPN/WT *up*, to between 1.2 and 1.3.
-* P fibres look about 30% higher than WT, but most of the difference disappears within one sampling
-rate, so it cannot be separated from the recording batch.
-* With the present spread (SD of log current 0.31), detecting a 20% difference needs about 30 fibres
-per genotype recorded at one temperature and sampling rate. A 30% difference needs about 12.
+![Peak current, open and available conductance by genotype](report_images/conducted_genotype_comparison.png)
 
-## Can one set of channel kinetics serve all traces?
+How to read this:
 
-Sharing the gating constants across traces, with conductances and a temperature factor still free per
-trace, would pin down $\bar g_{Na}h_\infty(V_{rest})$ up to one common scale factor (so ratios between
-fibres, not absolute values): on simulated cohorts that truly share their gating it is recovered to
-4–12%, against 43–118% one trace at a time ($\bar g_{Na}$ alone stays
-unreliable, 4–53%). On the recordings it does not yet work. The common fit leaves a median residual of
-1.85 times noise (simulated cohorts: 1.3 to 1.9) but assigns almost no Na⁺ current to a few traces, so
-the shared gating is plainly wrong for those. Grouping the traces by genotype, one gating set per
-genotype, fits no better than grouping them at random within sampling rate (permutation p = 0.77), so
-there is no detectable genotype-specific gating either.
+* **EPN fibres show no reduction in sodium current.** Heterologous recordings of the EPN channel (rat
+  Nav1.4 carrying the snake mutations; preprint) found about 30% lower conductance with unchanged
+  gating ([del Carlo et al. 2023](https://doi.org/10.1101/2023.12.08.570760)).
+* **P fibres come out higher than WT**, but most P recordings used 50 kHz sampling and all WT 200 kHz,
+  and the difference shrinks within the 200 kHz recordings. Sampling rate itself is not the cause
+  (thinning the 200 kHz recordings to 50 kHz changes the current by 1%), so this is a difference
+  between recording batches or between animals that these data cannot separate.
+
+### Each recording
+
+```julia; echo=false
+if isfile(joinpath(conducted_dir_r, "per_trace.csv"))
+    pt = CSV.read(joinpath(conducted_dir_r, "per_trace.csv"), DataFrame)
+    io = IOBuffer()
+    println(io, "| group | recording | peak Na current (µA/µF) | open Na conductance (mS/µF) | available (mS/µF) | residual / noise |\n|---|---|---|---|---|---|")
+    for r in eachrow(pt)
+        @printf(io, "| %s | %s | %.0f (%.0f–%.0f) | %.1f (%.1f–%.1f) | %.0f (%.0f–%.0f) | %.2f |\n", r.group, r.name,
+                r.I_Na, r.I_Na_lo, r.I_Na_hi, r.g_open, r.g_open_lo, r.g_open_hi, r.g_avail, r.g_avail_lo, r.g_avail_hi,
+                r.fit_rms_over_noise)
+    end
+    display(Markdown.parse(String(take!(io))))
+end
+```
+
+![Measured ionic current and fit, WT](report_images/conducted_currents_WT.png)
+![Measured ionic current and fit, P](report_images/conducted_currents_P.png)
+![Measured ionic current and fit, EPN](report_images/conducted_currents_EPN.png)
+
+## Cautions
+
+* The recordings are fitted less tightly than simulated fibres (residual about 1.3 times the noise,
+  against 0.8), so the intervals on real data are probably somewhat optimistic.
+* Between two random seeds, peak current and open conductance agree to within 8% on every recording,
+  but available conductance changes by more than half for about one recording in ten. Treat it as
+  tentative on real data.
+* One EPN fibre (CRF2942) rests at −42 mV and is probably damaged; its fit has two equally good
+  solutions.
 
 ## What would settle it
 
-* Measure $h_\infty(V)$ on the same fibres (a holding-potential or prepulse series). With the gating
-known, $\bar g_{Na}h_\infty$ is recoverable from each action potential.
+* Measure $h_\infty$ at rest on the same fibres. That alone brings $\bar g_{Na}$ to about 15–20%.
 * Record every genotype at the same bath temperature and sampling rate, and note the temperature.
+  Detecting a 20% difference in peak current needs about 50 fibres per genotype with the present
+  spread; a 30% difference about 20.
 * Record at two sites on a fibre: the conduction velocity gives an independent check on $\tau$.
 
 ---
