@@ -49,7 +49,11 @@ ActionPotentialJulia/
 
 Conducted-model results are written to `Parameter_Files/Conducted/latest/`. One action potential
 determines peak Na current, the open Na conductance at that instant and `g_Na h_inf(rest)`, but not
-`g_Na` itself (see the report). The Quick Start below describes the `injected` workflows.
+`g_Na` itself (see the report). `--effort heavy` (about 10 minutes instead of one) samples three times
+as many replicas and 2.7 times as many particles: peak current and open conductance then repeat to a few
+percent and `g_Na h_inf(rest)` is steadier. Two or three recordings have a posterior with several modes,
+of which only about one posterior copy in ten finds the dominant one; `--effort thorough` (48 copies,
+about 22 minutes on an RTX 5070 Ti) finds it. The Quick Start below describes the `injected` workflows.
 
 ## Quick Start
 

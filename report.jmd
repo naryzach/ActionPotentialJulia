@@ -1,5 +1,5 @@
 ---
-title: "Action Potential Analysis of *Thamnophis* Muscle: Hodgkin-Huxley Parameter Extraction and Group Discrimination"
+title: "Action Potential Analysis of Thamnophis Muscle: Hodgkin-Huxley Parameter Extraction and Group Discrimination"
 author: "Ryan Gustafson"
 date: "2026"
 ---
@@ -1158,14 +1158,18 @@ axial current, not an injected pulse of fixed charge.
 * The gates are driven by the measured voltage; the equation above is then solved for the model
   voltage (a stable, fourth-order boundary-value solve), which is linear in the three conductances,
   so they are found by bounded least squares for every candidate set of gating constants.
-* $\tau$ is fitted, starting from the foot estimate. The noise level is integrated out.
-* Each fibre gets a posterior distribution (sequential Monte Carlo, four independent copies weighted
-  by how much of the posterior each found), so every number has a 90% interval.
+* The foot time constant $\tau$ is fitted, starting from the foot estimate. The noise level is
+  integrated out.
+* Each fibre gets a posterior distribution (sequential Monte Carlo, several independent copies
+  weighted by how much of the posterior each found: four at the default effort, twelve with
+  `--effort heavy`, 48 with `--effort thorough`), so every number has a 90% interval.
 * Priors: the model's physiological bounds, and potassium channels activating at least three times
   more slowly than sodium channels. Without the second, a family of solutions appears in which a huge
   sodium current is cancelled by potassium current that opens just as fast.
 
-All 30 recordings take about a minute on the GPU.
+All 30 recordings take about a minute on the GPU at the default effort, about ten minutes with
+`--effort heavy` and about 22 minutes with `--effort thorough`. The line under "Results for the
+recordings" says which effort produced the saved fits shown there.
 
 ## What one action potential determines
 
@@ -1193,6 +1197,34 @@ same fibre (a prepulse protocol), then (`analysis/conducted_design.jl`):
 | 10% | 13% |
 | 5% | 14% |
 
+**Or hold the fibre hyperpolarised.** One action potential gives $\bar g_{Na}h_\infty(V_{rest})$, and
+$h_\infty \to 1$ as the fibre is held more negative, so an action potential from a well hyperpolarised
+fibre should give $\bar g_{Na}$ itself, with no prepulse protocol. The same 96 simulated fibres (same
+channels and conductances), with the resting potential drawn from four ranges
+(`analysis/conducted_design_hold.jl`):
+
+| resting potential before the AP | true $h_\infty$ there (mean) | typical error in $\bar g_{Na}$ | error exceeded by 1 fibre in 10 | error in peak current |
+|---|---|---|---|---|
+| −80 to −65 mV (the recordings' range) | 0.38 | factor 1.8 | factor 8 | 4% |
+| −92 to −82 mV | 0.83 | 19% | factor 2.2 | 2% |
+| −104 to −94 mV | 1.00 | 10% | factor 1.7 | 2% |
+| −116 to −106 mV | 1.00 | 11% | factor 1.6 | 3% |
+
+* The tail remains: about one fibre in ten has $\bar g_{Na}$ too high by a factor of 1.6 or more. The
+  peak current is right on those fibres; the posterior lets $h_\infty$ at the holding potential drift
+  down to about 0.3, with $\bar g_{Na}$ rising to compensate. The estimate of $\bar g_{Na}h_\infty$
+  itself carries an 8–12% error, which sets the floor.
+* The raw 90% intervals for $\bar g_{Na}$ contain the truth only 79–82% of the time in the three
+  hyperpolarised ranges; a calibrated extra width has not been measured yet, so quote these
+  intervals with care.
+* A prior requiring $h_\infty(-100\,\mathrm{mV}) \ge 0.9$ (all Nav channels are nearly fully available there)
+  trims the tail only slightly (the worst-decile error falls from a factor of 1.6–1.7 to 1.4–1.5) and
+  makes fibres in the recordings' own range much worse ($\bar g_{Na}$ three times too low, interval
+  coverage 60%). It is **not** used.
+* Practical point: the hyperpolarisation has to cover the stretch of fibre the action potential
+  travels (for example by lowering bath K⁺), not just the electrode's neighbourhood. This is a
+  simulation result; none of the present recordings were made this way.
+
 ## Results for the recordings
 
 ```julia; echo=false
@@ -1202,6 +1234,8 @@ if isfile(joinpath(conducted_dir_r, "group_statistics.csv"))
         cp(joinpath(conducted_dir_r, f), joinpath(images_dir, "conducted_" * f); force=true)
     end
     gs = CSV.read(joinpath(conducted_dir_r, "group_statistics.csv"), DataFrame)
+    effort_file = joinpath(conducted_dir_r, "effort.txt")
+    isfile(effort_file) && display(Markdown.parse("*These fits: " * strip(read(effort_file, String)) * ".*"))
     names_q = Dict("I_Na" => "peak Na current / C", "g_open" => "open Na conductance / C",
                    "g_avail" => "available Na conductance / C", "peak_inward" => "peak inward current / C (no fit)")
     io = IOBuffer()
@@ -1250,17 +1284,139 @@ end
 
 ## Cautions
 
-* The recordings are fitted less tightly than simulated fibres (residual about 1.3 times the noise,
-  against 0.8), so the intervals on real data are probably somewhat optimistic.
-* Between two random seeds, peak current and open conductance agree to within 8% on every recording,
-  but available conductance changes by more than half for about one recording in ten. Treat it as
-  tentative on real data.
-* One EPN fibre (CRF2942) rests at −42 mV and is probably damaged; its fit has two equally good
-  solutions.
+* The recordings are fitted less tightly than simulated fibres (residual about 1.3 times the noise
+  estimate, against 0.8). The excess is not concentrated on the upstroke
+  (`analysis/conducted_residuals.jl`): the residual is 1.5 times the noise estimate before the
+  upstroke, 1.3 on the rising phase and 1.27 after the peak, against 0.84, 0.85 and 0.82 for simulated
+  fibres. The residuals on the rise are also autocorrelated (lag-1 correlation +0.15; +0.22 in the
+  200 kHz recordings; simulated fibres −0.12). So the recording noise is larger and more correlated
+  than the noise estimate (from first differences of the baseline) assumes, and the white-noise
+  likelihood treats it as independent. The intervals on real data are probably too narrow, by roughly
+  15–25% (the factor $\sqrt{(1+\rho)/(1-\rho)}$ for a lag-1 correlation $\rho$ of 0.15 to 0.22). This
+  does not move the group comparison, whose spread comes from fibre-to-fibre differences (SD of log
+  about 0.4) rather than from measurement error (about 0.1).
+* Smoothing in the recording chain (electrode and amplifier filters; its time constant is not
+  recorded) would bias peak current and open conductance low, by about 6% for a time constant of
+  0.03 ms and 15% for 0.06 ms, and the fit quality would not show it (next section).
+* With the default sampling effort, three seeds agree to within 8% on peak current and open
+  conductance on almost every recording (a mode missed by one run costs a factor of 2.7 to 3 on two of
+  the thirty), but available conductance changes by more than half for about one recording in ten.
+  Treat it as tentative on real data. Section "More sampling effort" below gives what
+  `--effort heavy` does about it.
+* One EPN fibre (CRF2942) rests at −42 mV and is probably damaged. A single default run sometimes
+  lands in a second, broad solution with 2.7 times the current and an equally good fit; the heavy runs
+  (36 posterior copies in all) settle on the narrow one (peak current 168 µA/µF) every time, which is
+  also what the standard run reports.
+
+## Does smoothing in the recording chain matter?
+
+A sharp microelectrode and the amplifier and anti-alias filters act as a low-pass filter between the
+membrane and the digitised trace. Its time constant $t_e$ is not recorded in the data files. The 120
+simulated fibres of the calibration were passed through a first-order low-pass before the noise and
+quantisation were added, and fitted exactly like the recordings (`analysis/conducted_filter.jl`):
+
+| time constant $t_e$ (cutoff) | bias in peak current | bias in open conductance | bias in available conductance | 90% interval for peak current contains the truth | residual / noise |
+|---|---|---|---|---|---|
+| none | −0.5% | −0.1% | +7% | 88% | 0.82 |
+| 0.03 ms (5.3 kHz) | −6% | −7% | +3% | 82% | 0.83 |
+| 0.06 ms (2.7 kHz) | −15% | −14% | −4% | 32% | 0.84 |
+| 0.12 ms (1.3 kHz) | −33% | −37% | −28% | 12% | 0.83 |
+| 0.25 ms (0.64 kHz) | −52% | −63% | −71% | 2% | 0.88 |
+
+* **The fit does not show it.** The residual is the same at every $t_e$, and the fitted foot time
+  constant moves by at most 5% up to $t_e = 0.12$ ms, so the quality of a fit cannot tell a smoothed
+  recording from an unsmoothed one. The same holds for the real recordings' residuals, which are
+  no larger on the upstroke than elsewhere (previous section).
+* **The bias is in the sodium estimates.** Peak current and open conductance come out low by about 6%
+  for a time constant of 0.03 ms, and the 90% intervals stop containing the truth beyond that. Every
+  genotype is affected alike if the same recording chain was used throughout; a different electrode
+  or filter setting between batches would shift one batch against another by the amount in the
+  table, in a direction these data cannot give.
+* **What would settle it:** the step response of the recording chain (a calibration pulse through the
+  electrode, or the amplifier's filter setting) for each batch. The time constant could then be built
+  into the fit as a known smoothing of the model voltage. That has not been done.
+
+## More sampling effort
+
+Every recording was fitted three times with the default effort (four posterior copies of 768
+particles) and three times with `--effort heavy` (twelve copies of 2048 particles; about ten minutes
+for the thirty recordings, `analysis/conducted_converge.jl`). The largest disagreement between any
+two seeds, per recording:
+
+| quantity | default effort: median, 90th percentile, worst | recordings off by more than 15% | heavy effort: median, 90th percentile, worst | recordings off by more than 15% |
+|---|---|---|---|---|
+| peak Na⁺ current | 1.7%, 7%, factor 2.7 | 2 of 30 | 0.8%, 4%, 8.5% | 0 |
+| open Na⁺ conductance | 1.6%, 8%, factor 3.0 | 2 | 0.7%, 2.5%, 7% | 0 |
+| available conductance | 15%, factor 2.5, factor 32 | 13 | 4.6%, 37%, factor 4.0 | 9 |
+
+* The default and heavy medians agree: peak current within 1.3% (90th percentile; worst 6.8%), open
+  conductance within 1.9% (worst 7.1%). The genotype comparison does not depend on the sampling
+  effort.
+* Available conductance is steadier but not settled. Nine recordings still differ by more than 15%
+  between heavy seeds, the worst being VLT097 (70, 217 and 93 mS/µF), CRF3106 (28, 111 and 28) and
+  CRF3112 (about 250 to 340).
+
+### Why: a census of 48 posterior copies
+
+On the seven least reproducible recordings, 48 independent posterior copies each
+(`analysis/conducted_modes.jl`; about 12 minutes) show two different problems.
+
+| recording | what the 48 copies show | available conductance (mS/µF) |
+|---|---|---|
+| CRF3106, CRF3609, CRF3619, CRF3620, MTJH1703 | **one mode**: all 48 copies agree | 27, 9.0, 10, 27, 26 |
+| VLT097 | **several modes**; 39 copies (81%) sit in a mode with a much worse fit (best-fit error 67 log-likelihood units worse) and low evidence; the dominant mode (evidence $e^{11}$ to $e^{38}$ times larger, $h_\infty$ at rest about 0.9, peak current 265) is found by 6 copies | 9 in the poor mode; 267 in the dominant one |
+| CRF3112 | **several modes**; 40 copies (83%) sit in a worse-fitting mode (13.5 units worse); the dominant mode (evidence $e^{12}$ larger, peak current 305) is found by 5 copies | 8 in the poor mode; 277 in the dominant one |
+
+* **Single-mode recordings.** The seed-to-seed scatter comes from how the copies are combined, not
+  from the posterior. Copies are weighted by their own evidence estimates, which scatter enough that
+  one copy takes most of the weight, and the reported median is then that copy's. For CRF3609 the
+  weighted median is 16.6 although the mode's median is 9.0. All of these medians lie inside the
+  recording's 90% interval, which is wide (about a factor of 4).
+* **Multimodal recordings.** The evidence weighting does the right thing once a copy has found the
+  dominant mode. The difficulty is finding it: only about one copy in ten does, so a run with four
+  copies (the standard run) finds it roughly 40% of the time, and a run with twelve about 75%. The
+  standard run happened to find it for VLT097 (224) but not for CRF3112 (89, against 277 for the
+  dominant mode; its peak current, 327 against 305, differs by 7%). With 48 copies the pipeline gives
+  276 (120 to 636) for VLT097 and 353 (161 to 774) for CRF3112. `--effort thorough` runs 48 copies
+  for every recording (about 22 minutes); its run over all thirty recordings (another seed, three
+  recordings at a time) gives 214 (82 to 562) and 186 (70 to 491). That is the same dominant mode, with
+  medians that differ by up to a factor of 2 between runs because the evidence weights of the copies
+  inside that mode scatter; the intervals overlap throughout.
+* These two recordings have the largest available conductance of their genotypes (P and EPN), so
+  they move the genotype ratios for that quantity noticeably, which is another reason to treat that
+  comparison as tentative. Peak current and open conductance are essentially the same in every mode.
+* A mode-aware way of combining the copies (equal weight to the copies within a mode, modes weighted
+  by their evidence) would remove the single-mode scatter. It changes the published intervals, so it
+  needs recalibrating on simulated fibres first; it has not been adopted.
+
+## Can the genotype be read from these estimates?
+
+Leave-one-out accuracy of a shrinkage linear discriminant (WT / P / EPN, 30 recordings; the majority
+class is 37%), against the accuracy obtained when the genotype labels are shuffled *within* each
+acquisition batch (`analysis/conducted_classify.jl`):
+
+| features | accuracy | shuffled labels: mean, 95th percentile | p |
+|---|---|---|---|
+| peak current | 0.43 | 0.34, 0.53 | 0.25 |
+| peak current, open conductance | 0.40 | 0.34, 0.53 | 0.35 |
+| and available conductance | 0.43 | 0.33, 0.50 | 0.23 |
+| resting potential, amplitude, foot time constant | 0.37 | 0.33, 0.50 | 0.42 |
+| all six | 0.50 | 0.35, 0.53 | 0.11 |
+| acquisition batch only (sampling interval) | 0.53 | 0.53, 0.53 | 1.00 |
+
+No feature set beats the shuffled labels, and knowing only the sampling interval already gives 53%.
+Among the 200 kHz recordings alone (9 WT, 6 P, 3 EPN; the majority class is 50%) the best accuracy is
+0.56 (p = 0.09 to 0.10). The genotype cannot be read from the sodium estimates of a single action
+potential in these data.
 
 ## What would settle it
 
-* Measure $h_\infty$ at rest on the same fibres. That alone brings $\bar g_{Na}$ to about 15–20%.
+* Hold the fibres hyperpolarised (about −95 mV or below, across the stretch of fibre the action
+  potential travels) before the action potential. In simulation that gives $\bar g_{Na}$ to about 10%
+  typically (one fibre in ten off by a factor of 1.6 or more), with no extra protocol.
+* Or measure $h_\infty$ at rest on the same fibres. That alone brings $\bar g_{Na}$ to about 15–20%.
+* Record the step response (or note the filter settings) of the recording chain for each batch: a
+  time constant of 0.03 ms would bias peak current by −6% and 0.06 ms by −15%, invisibly in the fit.
 * Record every genotype at the same bath temperature and sampling rate, and note the temperature.
   Detecting a 20% difference in peak current needs about 50 fibres per genotype with the present
   spread; a 30% difference about 20.
