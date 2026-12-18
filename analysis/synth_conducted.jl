@@ -8,7 +8,7 @@ jitter(rng, x, f) = x * exp(f * randn(rng))
 
 # draw parameters: kinetics around the model defaults (or a less inactivated h-gate), conductances
 # log-uniform, rate multiplier phi (temperature) and rest potential
-function draw_case(rng; jit=0.10)
+function draw_case(rng; jit=0.10, rest_range=(-80.0, -65.0))
     h = rand(rng) < 0.5 ? NamedTuple() : PHYS_H
     p0 = merge(par_0, h)
     kin = (M_1 = jitter(rng, p0.M_1, jit), M_2 = p0.M_2 + 3randn(rng), M_6 = jitter(rng, p0.M_6, jit), M_7 = p0.M_7 + 3randn(rng),
@@ -17,14 +17,14 @@ function draw_case(rng; jit=0.10)
     g = (g_Na = exp(rand(rng) * log(320 / 40) + log(40)), g_K = exp(rand(rng) * log(80 / 20) + log(20)),
          g_Leak = exp(rand(rng) * log(1.5 / 0.1) + log(0.1)))
     phi = exp(rand(rng) * log(0.6 / 0.15) + log(0.15))
-    rest = -80 + 15 * rand(rng)
+    rest = rest_range[1] + (rest_range[2] - rest_range[1]) * rand(rng)
     (p = merge(par_0, kin, g), kin = kin, g = g, phi = phi, rest = rest, h = isempty(h) ? "default" : "phys")
 end
 
 # simulate; keep only APs resembling the recordings (peak > 0 mV, max dV/dt and foot tau in range)
-function make_case(rng; sigma=0.4, tries=40)
+function make_case(rng; sigma=0.4, tries=40, rest_range=(-80.0, -65.0))
     for _ in 1:tries
-        c = draw_case(rng)
+        c = draw_case(rng; rest_range=rest_range)
         r = cable_ap(c.p; RMP=c.rest, phi=c.phi, T=14.0)
         maximum(r.v) < 0 && continue
         i1 = max(1, something(findfirst(>(c.rest + 1.0), r.v), 1) - 50)

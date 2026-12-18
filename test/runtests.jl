@@ -317,4 +317,21 @@ const CA = ConductedAP
         @test 0.7 < f.I_Na.median / -r.iNa[i1-1+k] < 1.3             # tiny sampler: loose check
     end
 
+    @testset "conducted AP: fit_chunked returns the recordings in their original order" begin
+        mk(gNa) = begin
+            p = merge(par_0, (g_Na = gNa, g_K = 36.0, g_Leak = 0.3))
+            r = cable_ap(p; RMP=-72.0, phi=0.3, T=14.0)
+            i1 = findfirst(>(-71.0), r.v) - 50; i2 = argmax(r.v) + 250
+            (pr = CA.prepare(r.t[i1:i2], r.v[i1:i2]), I = -minimum(r.iNa[i1:i2]))
+        end
+        A = mk(160.0); B = mk(60.0)                                  # A carries far more Na current than B
+        @test A.I > 1.5 * B.I
+        tiny = (particles=64, moves=4, rejuvenate=20, draws=4, thin=4, de_gens=40)
+        # 3 recordings in chunks of 2: chunk 1 = recordings 1 and 3, chunk 2 = recording 2
+        out = CA.fit_chunked([A.pr, B.pr, A.pr], par_bounds; chunk=2, gpu=false, settings=tiny, replicas=1)
+        @test length(out) == 3
+        @test out[1].I_Na.median > 1.2 * out[2].I_Na.median
+        @test out[3].I_Na.median > 1.2 * out[2].I_Na.median
+    end
+
 end

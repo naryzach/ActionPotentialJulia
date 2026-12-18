@@ -539,6 +539,16 @@ end
 const SETTINGS_GPU = (particles=768, moves=10, rejuvenate=200, draws=10, thin=30, de_gens=150)
 const SETTINGS_CPU = (particles=192, moves=8, rejuvenate=60, draws=8, thin=8, de_gens=60)
 const REPLICAS = 4
+# `--effort heavy`: three times the replicas and 2.7 times the particles (about 10 minutes for the 30
+# recordings instead of one). Peak current and open conductance repeat to a few percent already at the
+# default effort (rarely a missed mode costs a factor of 2-3 on one recording); available conductance
+# is steadier with more effort (analysis/conducted_converge.jl), but on the two or three recordings whose
+# posterior has several modes only about one copy in ten finds the dominant one, so those need
+# `--effort thorough`: 48 copies (about 22 minutes on an RTX 5070 Ti; analysis/conducted_modes.jl).
+const SETTINGS_HEAVY = (particles=2048, moves=10, rejuvenate=200, draws=10, thin=30, de_gens=300)
+const REPLICAS_HEAVY = 12
+const SETTINGS_THOROUGH = (particles=1536, moves=10, rejuvenate=200, draws=10, thin=30, de_gens=300)
+const REPLICAS_THOROUGH = 48
 
 # derived quantities from one result column + a draw of the conductances around their least-squares value
 # (noise variance s2 = SSE/n, times the noise correlation length kappa)
@@ -601,7 +611,7 @@ function fit(preps, bounds; gpu::Bool=CUDA.functional(), seed::Int=1, prior=noth
         nll, out
     end
     r = sample_posterior(f, lb, ub; groups=m * replicas, seed=seed, s...)
-    rng = Xoshiro(seed + 77)
+    rng = Xoshiro(seed + 77); rng_diag = Xoshiro(seed + 99)         # separate stream: the diagnostics change no result
     map(eachindex(preps)) do j
         p = preps[j]
         reps = [(k - 1) * m + j for k in 1:replicas]
@@ -624,14 +634,40 @@ function fit(preps, bounds; gpu::Bool=CUDA.functional(), seed::Int=1, prior=noth
         end
         mm = view(r.mode.info, :, gbest)
         thetas = reduce(hcat, [view(r.theta, :, i, k) for (i, k) in picks])
+        # what each posterior copy found (for judging whether the copies agree): its log evidence, best fit
+        # and the medians of 200 of its draws
+        replica_summary = map(reps) do g
+            smp = [_derived(view(r.info, :, (g - 1) * r.chains + rand(rng_diag, 1:r.chains), rand(rng_diag, 1:s.draws)), p.n, kappa[j], rng_diag)
+                   for _ in 1:200]
+            (logz=r.logz[g], best_nll=r.mode.nll[g], I_Na=median(v.I_Na for v in smp), g_open=median(v.g_open for v in smp),
+             g_avail=median(v.g_avail for v in smp), h_rest=median(v.h_rest for v in smp))
+        end
         (; summary..., theta=r.mode.theta[:, gbest], best_g=(Float64(mm[10]), Float64(mm[11]), Float64(mm[12])),
          resid_ratio=sqrt(Float64(mm[13]) / p.n) / p.sigma, acceptance=mean(r.acceptance[reps]), stages=r.stages,
-         replica_weights=w,
+         replica_weights=w, replica_summary=replica_summary,
          samples_I_Na=vec([v.I_Na for v in samples]), samples_g_open=vec([v.g_open for v in samples]),
          samples_g_avail=vec([v.g_avail for v in samples]),
          samples_theta=thetas,
          tau_ratio=(t_ = exp.(thetas[15, :]); (median=median(t_), lo=quantile(t_, 0.05), hi=quantile(t_, 0.95))))
     end
+end
+
+"""
+    fit_chunked(preps, bounds; chunk=10, kwargs...)
+
+`fit` on a few recordings at a time (interleaved, so every chunk mixes the genotypes), returned in the
+original order. The GPU scratch space grows with recordings x replicas x particles, so the heavy
+settings need chunks of about ten recordings to stay within a few GB.
+"""
+function fit_chunked(preps, bounds; chunk::Int=10, kwargs...)
+    m = length(preps); nch = cld(m, chunk)
+    out = Vector{Any}(undef, m)
+    for c in 1:nch
+        idx = c:nch:m
+        r = fit(preps[idx], bounds; kwargs...)
+        for (k, j) in enumerate(idx); out[j] = r[k]; end
+    end
+    out
 end
 
 # model voltage and current components of one parameter set on one trace (for figures)

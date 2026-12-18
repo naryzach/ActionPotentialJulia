@@ -128,17 +128,28 @@ function plot_fits(preps, fits, dir)
 end
 
 # ---------------------------------------------------------------------------- entry points
-function main_conducted_traces(; gpu::Bool=true, seed::Int=1)
-    println("\n--- Conducted action potentials: individual recordings (", gpu ? "GPU" : "CPU", ") ---")
+function main_conducted_traces(; gpu::Bool=true, seed::Int=1, effort::String="default")
+    effort in ("default", "heavy", "thorough") || error("effort must be 'default', 'heavy' or 'thorough'")
+    println("\n--- Conducted action potentials: individual recordings (", gpu ? "GPU" : "CPU", ", ", effort, " effort) ---")
     preps = [ConductedAP.prepare(r.t, r.v; name=r.name, group=r.group) for r in load_recordings()]
     flagged = [(p.name, p.flags) for p in preps if !isempty(p.flags)]
     isempty(flagged) || println("Data-quality notes: ", join(("$n ($f)" for (n, f) in flagged), "; "))
     t0 = time()
-    fits = ConductedAP.fit(preps, par_bounds; gpu=gpu, seed=seed)
+    fits = if effort == "heavy"
+        ConductedAP.fit_chunked(preps, par_bounds; gpu=gpu, seed=seed, settings=gpu ? ConductedAP.SETTINGS_HEAVY : nothing,
+                                replicas=gpu ? ConductedAP.REPLICAS_HEAVY : 4)
+    elseif effort == "thorough"
+        ConductedAP.fit_chunked(preps, par_bounds; chunk=3, gpu=gpu, seed=seed, settings=gpu ? ConductedAP.SETTINGS_THOROUGH : nothing,
+                                replicas=gpu ? ConductedAP.REPLICAS_THOROUGH : 8)
+    else
+        ConductedAP.fit(preps, par_bounds; gpu=gpu, seed=seed)
+    end
     @printf("Fitted %d recordings in %.0f s\n", length(fits), time() - t0)
     dir = conducted_dir(); mkpath(dir)
     table = per_trace_table(preps, fits)
     CSV.write(joinpath(dir, "per_trace.csv"), table)
+    write(joinpath(dir, "effort.txt"), @sprintf("%s effort, seed %d, %s, %.0f s, %s\n", effort, seed, gpu ? "GPU" : "CPU", time() - t0,
+                                                Dates.format(now(), "yyyy-mm-dd HH:MM")))      # what produced these results
     samples = [(I_Na=Float32.(f.samples_I_Na), g_open=Float32.(f.samples_g_open), g_avail=Float32.(f.samples_g_avail)) for f in fits]
     serialize(joinpath(dir, "posterior.jls"), samples)
     println("\nPer recording (median, 90 % interval):")

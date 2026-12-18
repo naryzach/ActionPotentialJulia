@@ -80,6 +80,12 @@ function parse_commandline()
             help     = "'conducted' (default): the recordings are conducted action potentials (see report); " *
                        "'injected': the earlier injected-pulse single-compartment fit"
             default  = "conducted"
+        "--effort"
+            help     = "--model conducted only: 'default' (about a minute for the 30 recordings on a GPU), " *
+                       "'heavy' (3x the replicas, 2.7x the particles, about 10 minutes; steadier available " *
+                       "conductance) or 'thorough' (48 posterior copies, about 22 minutes; finds the dominant " *
+                       "mode on the few multimodal recordings). See the report."
+            default  = "default"
         "--cores", "-c"
             help     = "Distributed worker processes for pmap (one trace per worker)"
             arg_type = Int
@@ -113,7 +119,9 @@ function main()
     if model == "conducted" && workflow in ["traces", "group"]
         gpu = ConductedAP.CUDA.functional()
         gpu || println("No CUDA GPU found: fitting on the CPU with fewer samples (use -t 8 or more).")
-        workflow == "traces" ? main_conducted_traces(; gpu=gpu) : main_conducted_group()
+        effort = args["effort"]
+        effort in ("default", "heavy", "thorough") || error("--effort must be 'default', 'heavy' or 'thorough'")
+        workflow == "traces" ? main_conducted_traces(; gpu=gpu, effort=effort) : main_conducted_group()
         println("\nFinished.")
         return
     end
