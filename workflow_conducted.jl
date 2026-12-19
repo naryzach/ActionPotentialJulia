@@ -60,13 +60,13 @@ function ratio_ci(draws, g, a, b; floor=0.0, n=4000, rng=Xoshiro(2))
     exp.(quantile(r, [0.025, 0.975]))
 end
 
-function group_statistics(table, samples, dir)
+function group_statistics(table, samples, dir; floors=ConductedAP.FLOOR)
     g = String.(table.group); fine = table.dt .< 0.01
     stats = DataFrame()
     for q in (CONDUCTED_QUANTITIES..., :peak_inward)
         y = log.(max.(table[!, q], 1e-9))
         draws = q == :peak_inward ? [[x] for x in table.peak_inward] : [getfield(s, q) for s in samples]
-        floor = q == :peak_inward ? 0.0 : getfield(ConductedAP.FLOOR, q)
+        floor = q == :peak_inward ? 0.0 : getfield(floors, q)
         sdw = sqrt(mean(var(y[g .== k]) for k in ("WT", "P", "EPN")))
         for b in ("P", "EPN")
             lo, hi = ratio_ci(draws, g, "WT", b; floor=floor)
@@ -128,28 +128,34 @@ function plot_fits(preps, fits, dir)
 end
 
 # ---------------------------------------------------------------------------- entry points
-function main_conducted_traces(; gpu::Bool=true, seed::Int=1, effort::String="default")
+combine_label(c::Symbol) = c === :mode ? "mode-aware" : c === :window ? "window" : "evidence-weighted"
+
+function main_conducted_traces(; gpu::Bool=true, seed::Int=1, effort::String="default", combine::Symbol=:evidence)
     effort in ("default", "heavy", "thorough") || error("effort must be 'default', 'heavy' or 'thorough'")
-    println("\n--- Conducted action potentials: individual recordings (", gpu ? "GPU" : "CPU", ", ", effort, " effort) ---")
+    combine in ConductedAP.COMBINE_RULES || error("combine must be one of $(ConductedAP.COMBINE_RULES)")
+    println("\n--- Conducted action potentials: individual recordings (", gpu ? "GPU" : "CPU", ", ", effort, " effort, ",
+            combine_label(combine), " combination of the posterior copies) ---")
     preps = [ConductedAP.prepare(r.t, r.v; name=r.name, group=r.group) for r in load_recordings()]
     flagged = [(p.name, p.flags) for p in preps if !isempty(p.flags)]
     isempty(flagged) || println("Data-quality notes: ", join(("$n ($f)" for (n, f) in flagged), "; "))
     t0 = time()
     fits = if effort == "heavy"
         ConductedAP.fit_chunked(preps, par_bounds; gpu=gpu, seed=seed, settings=gpu ? ConductedAP.SETTINGS_HEAVY : nothing,
-                                replicas=gpu ? ConductedAP.REPLICAS_HEAVY : 4)
+                                replicas=gpu ? ConductedAP.REPLICAS_HEAVY : 4, combine=combine)
     elseif effort == "thorough"
         ConductedAP.fit_chunked(preps, par_bounds; chunk=3, gpu=gpu, seed=seed, settings=gpu ? ConductedAP.SETTINGS_THOROUGH : nothing,
-                                replicas=gpu ? ConductedAP.REPLICAS_THOROUGH : 8)
+                                replicas=gpu ? ConductedAP.REPLICAS_THOROUGH : 8, combine=combine)
     else
-        ConductedAP.fit(preps, par_bounds; gpu=gpu, seed=seed)
+        ConductedAP.fit(preps, par_bounds; gpu=gpu, seed=seed, combine=combine)
     end
     @printf("Fitted %d recordings in %.0f s\n", length(fits), time() - t0)
     dir = conducted_dir(); mkpath(dir)
     table = per_trace_table(preps, fits)
     CSV.write(joinpath(dir, "per_trace.csv"), table)
-    write(joinpath(dir, "effort.txt"), @sprintf("%s effort, seed %d, %s, %.0f s, %s\n", effort, seed, gpu ? "GPU" : "CPU", time() - t0,
-                                                Dates.format(now(), "yyyy-mm-dd HH:MM")))      # what produced these results
+    write(joinpath(dir, "effort.txt"), @sprintf("%s effort, %s combination of the copies, seed %d, %s, %.0f s, %s\n", effort,
+                                                combine_label(combine), seed, gpu ? "GPU" : "CPU",
+                                                time() - t0, Dates.format(now(), "yyyy-mm-dd HH:MM")))      # what produced these results
+    write(joinpath(dir, "combine.txt"), String(combine))          # read back by the group workflow (it needs the matching interval floors)
     samples = [(I_Na=Float32.(f.samples_I_Na), g_open=Float32.(f.samples_g_open), g_avail=Float32.(f.samples_g_avail)) for f in fits]
     serialize(joinpath(dir, "posterior.jls"), samples)
     println("\nPer recording (median, 90 % interval):")
@@ -160,7 +166,7 @@ function main_conducted_traces(; gpu::Bool=true, seed::Int=1, effort::String="de
                 r.fit_rms_over_noise)
     end
     plot_fits(preps, fits, dir)
-    group_statistics(table, samples, dir)
+    group_statistics(table, samples, dir; floors=ConductedAP.floors_for(combine))
     archive = joinpath(output_folder, "Conducted", "archive_" * Dates.format(now(), "yyyy-mm-dd_HHMMSS"))
     cp(dir, archive; force=true)
     println("\nResults in ", dir)
@@ -169,5 +175,8 @@ end
 function main_conducted_group()
     dir = conducted_dir()
     isfile(joinpath(dir, "per_trace.csv")) || error("no fits yet: run  julia --project=. main.jl -w traces  first")
-    group_statistics(CSV.read(joinpath(dir, "per_trace.csv"), DataFrame), deserialize(joinpath(dir, "posterior.jls")), dir)
+    # the fits were made with one rule for combining the posterior copies; the interval floors depend on it
+    combine = isfile(joinpath(dir, "combine.txt")) ? Symbol(strip(read(joinpath(dir, "combine.txt"), String))) : :evidence
+    group_statistics(CSV.read(joinpath(dir, "per_trace.csv"), DataFrame), deserialize(joinpath(dir, "posterior.jls")), dir;
+                     floors=ConductedAP.floors_for(combine))
 end

@@ -334,4 +334,54 @@ const CA = ConductedAP
         @test out[3].I_Na.median > 1.2 * out[2].I_Na.median
     end
 
+    @testset "conducted AP: combining the posterior copies (evidence rule and mode-aware rule)" begin
+        # modes are chains of copies whose summaries lie within eps of a neighbour (single linkage, max norm)
+        @test CA.copy_modes(reshape([0.0, 0.34, 0.68], :, 1), 0.47) == [1, 1, 1]       # chained although 0 and 0.68 are far apart
+        @test CA.copy_modes(reshape([0.0, 0.34, 1.5], :, 1), 0.47) == [1, 1, 2]
+        @test CA.copy_modes([0.0 0.0; 0.1 0.9; 0.1 0.0], 0.47) == [1, 2, 1]            # any one coordinate can separate two copies
+        f = log.([10.0, 11.0, 9.5, 10.5, 100.0, 1000.0])
+        feats = hcat(f, f, f)
+        # evidence rule: exp(logz) normalised, whatever the modes
+        logz = [0.0, -3.0, -5.0, -2.0, -1.0, -30.0]
+        w, _ = CA.copy_weights(logz, feats; rule=:evidence)
+        @test w ≈ exp.(logz) ./ sum(exp.(logz))
+        # mode rule: four copies in mode 1 (equal weights among them), one copy alone in mode 2, one in mode 3
+        w, lab = CA.copy_weights(logz, feats; rule=:mode)
+        @test lab == [1, 1, 1, 1, 2, 3]
+        @test sum(w) ≈ 1
+        @test w[1] ≈ w[2] ≈ w[3] ≈ w[4]
+        zA = log(mean(exp.([0.0, -3.0, -5.0, -2.0]))); zB = -1.0
+        @test 4w[1] ≈ exp(zA) / (exp(zA) + exp(zB) + exp(-30.0)) rtol=1e-9
+        @test w[5] ≈ exp(zB) / (exp(zA) + exp(zB) + exp(-30.0)) rtol=1e-9
+        @test w[6] < 1e-12
+        # a mode that is far better wins outright under both rules; a lone copy keeps all the weight
+        w, _ = CA.copy_weights([0.0, -3.0, -5.0, -2.0, 20.0, -20.0], feats; rule=:mode); @test w[5] > 0.999
+        @test CA.copy_weights([-7.0], reshape([1.0], 1, 1); rule=:mode)[1] == [1.0]
+        @test_throws ErrorException CA.copy_weights(logz, feats; rule=:nonsense)
+        # window rule: copies within delta (default 12) log units of the best count equally, the others not at all
+        wz = [0.0, -3.0, -11.0, -13.0, -40.0, -1.0]
+        w, _ = CA.copy_weights(wz, feats; rule=:window)
+        @test w ≈ [1/4, 1/4, 1/4, 0, 0, 1/4]
+        @test CA.copy_weights(wz, feats; rule=:window, delta=5.0)[1] ≈ [1/3, 1/3, 0, 0, 0, 1/3]
+        @test CA.copy_weights([NaN, -5.0, -9.0, -Inf, -30.0, -7.0], feats; rule=:window)[1] ≈ [0, 1/3, 1/3, 0, 0, 1/3]   # failed copies get nothing
+        @test CA.copy_weights([NaN, NaN, -Inf, NaN, NaN, NaN], feats; rule=:window)[1] ≈ fill(1/6, 6)                       # all failed: equal
+        # fit() accepts the rule, reports the weights and modes, and can keep every copy's own draws
+        p = merge(par_0, (g_Na = 160.0, g_K = 36.0, g_Leak = 0.3))
+        r = cable_ap(p; RMP=-72.0, phi=0.3, T=14.0)
+        i1 = findfirst(>(-71.0), r.v) - 50; i2 = argmax(r.v) + 250
+        pr = CA.prepare(r.t[i1:i2], r.v[i1:i2])
+        tiny = (particles=64, moves=4, rejuvenate=20, draws=4, thin=4, de_gens=40)
+        fe = CA.fit([pr], par_bounds; gpu=false, settings=tiny, replicas=3, seed=3)[1]
+        fm = CA.fit([pr], par_bounds; gpu=false, settings=tiny, replicas=3, seed=3, combine=:mode, keep_draws=20)[1]
+        fw = CA.fit([pr], par_bounds; gpu=false, settings=tiny, replicas=3, seed=3, combine=:window)[1]
+        @test fe.combine === :evidence && fm.combine === :mode && fw.combine === :window
+        @test sum(fw.replica_weights) ≈ 1 && all(x -> x == 0 || x ≈ maximum(fw.replica_weights), fw.replica_weights)    # equal inside the window
+        @test CA.floors_for(:evidence) == CA.FLOOR && CA.floors_for(:mode) == CA.FLOOR_MODE && CA.floors_for(:window) == CA.FLOOR_WINDOW
+        @test length(fm.replica_weights) == 3 && sum(fm.replica_weights) ≈ 1 && length(fm.replica_modes) == 3
+        @test fe.replica_draws === nothing && length(fm.replica_draws) == 3 && size(fm.replica_draws[1]) == (length(CA.QUANTITIES), 20)
+        @test [c.logz for c in fe.replica_summary] == [c.logz for c in fm.replica_summary]      # same sampler copies, only the weights differ
+        @test fe.replica_weights ≈ exp.([c.logz for c in fe.replica_summary] .- maximum(c.logz for c in fe.replica_summary)) ./
+                                   sum(exp.([c.logz for c in fe.replica_summary] .- maximum(c.logz for c in fe.replica_summary)))
+    end
+
 end

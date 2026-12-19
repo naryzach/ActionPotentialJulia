@@ -53,7 +53,19 @@ determines peak Na current, the open Na conductance at that instant and `g_Na h_
 as many replicas and 2.7 times as many particles: peak current and open conductance then repeat to a few
 percent and `g_Na h_inf(rest)` is steadier. Two or three recordings have a posterior with several modes,
 of which only about one posterior copy in ten finds the dominant one; `--effort thorough` (48 copies,
-about 22 minutes on an RTX 5070 Ti) finds it. The Quick Start below describes the `injected` workflows.
+about 22 minutes on an RTX 5070 Ti) finds it.
+
+`--combine` chooses how the posterior copies of a recording are merged into one posterior:
+`evidence` (default, the original rule: each copy is weighted by its estimated evidence),
+`mode` (copies that found the same mode count equally and the modes are weighted by their evidence) or
+`window` (copies whose evidence is within 12 log units of the best copy's count equally). The evidence
+estimates of copies that found the same mode scatter by several log units, so the original rule leans on
+one or two copies and the answer wanders from seed to seed. In simulation the three rules are equally
+accurate and calibrated, and `mode` and `window` repeat better; on the real recordings `window` agrees best
+between independent runs but none of them settles the three recordings whose available conductance is not
+determined (see the report, section "Combining the copies"). Intervals use the matching calibration floors
+(`ConductedAP.floors_for`); `-w group` reads the rule back from `combine.txt` in the results folder.
+The Quick Start below describes the `injected` workflows.
 
 ## Quick Start
 

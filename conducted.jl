@@ -575,6 +575,75 @@ const QUANTITIES = (:I_Na, :g_open, :g_avail, :g_Na, :h_rest, :g_K, :g_L)
 # coverage is nearer 80 % (analysis/conducted_robustness.jl). The other quantities are not determined;
 # their raw posterior intervals are reported.
 const FLOOR = (I_Na = 0.068, g_open = 0.118, g_avail = 0.202)
+# The same calibration repeated for the other two ways of combining the posterior copies, on the same 120
+# simulated fibres sampled with 48 copies of 1536 particles (analysis/conducted_combine_eval.jl, the four-copy
+# subsets). Repeated for the original rule it gives (0.076, 0.120, 0.216): the three rules need the same floor,
+# and the numbers above are within the sampling error of the calibration (about 0.02).
+const FLOOR_MODE = (I_Na = 0.076, g_open = 0.119, g_avail = 0.215)
+const FLOOR_WINDOW = FLOOR_MODE
+floors_for(combine::Symbol) = combine === :mode ? FLOOR_MODE : combine === :window ? FLOOR_WINDOW : FLOOR
+
+# ------------------------------------------------------------------ combining the posterior copies
+# `fit` runs several independent copies of the sampler on every recording. Three ways to combine them:
+#   :evidence  the original rule: copy i gets the weight Z_i, its estimated marginal likelihood.
+#   :mode      copies whose medians of (I_Na, g_open, g_avail) lie within a factor exp(MODE_EPS) of each other
+#              (chained: single linkage) found the same posterior mode. A mode's evidence is the mean of its
+#              copies' Z_i (an unbiased estimate of the evidence of that mode), the modes are weighted by it,
+#              and the copies of one mode are weighted equally.
+#   :window    the copies whose log evidence is within WINDOW_DELTA of the best copy's count equally, the
+#              others not at all.
+# Why: the Z_i of one sampler run scatter by several log units even when every copy has found the same
+# mode (SMC noise; SD 0.5 to 6 on the real recordings), so the original rule leans on one or two copies and the
+# answer wanders with the seed. Real differences between modes (a much worse fit) are many log units.
+# `:mode` removes that scatter inside a mode, but a single copy that sits a little apart from the others
+# forms a mode of its own that counts as much as a mode of 47 copies (analysis/conducted_combine_real.jl).
+# `:window` needs no clustering: evidence differences smaller than the copy-to-copy scatter are ignored.
+const COMBINE_RULES = (:evidence, :mode, :window)
+const MODE_EPS = 0.47
+const WINDOW_DELTA = 12.0
+
+# mode label (1, 2, ...) of each copy: single linkage on the rows of `feats` (max-norm distance <= eps)
+function copy_modes(feats::AbstractMatrix, eps::Real)
+    R = size(feats, 1); lab = zeros(Int, R); nm = 0
+    for i in 1:R
+        lab[i] == 0 || continue
+        nm += 1; lab[i] = nm; todo = [i]
+        while !isempty(todo)
+            a = pop!(todo)
+            for b in 1:R
+                lab[b] == 0 && maximum(abs, view(feats, a, :) .- view(feats, b, :)) <= eps && (lab[b] = nm; push!(todo, b))
+            end
+        end
+    end
+    lab
+end
+
+logmeanexp(x) = (mx = maximum(x); isfinite(mx) ? mx + log(sum(exp.(x .- mx)) / length(x)) : mx)
+
+"""
+    copy_weights(logz, feats; rule=:evidence, eps=MODE_EPS, delta=WINDOW_DELTA) -> (weights, mode label of each copy)
+
+Weights (summing to 1) of the posterior copies of one recording; `logz[i]` is the log evidence estimate of
+copy i, `feats[i, :]` its summary (log of the medians of I_Na, g_open, g_avail).
+"""
+function copy_weights(logz::AbstractVector, feats::AbstractMatrix; rule::Symbol=:evidence, eps::Real=MODE_EPS, delta::Real=WINDOW_DELTA)
+    rule in COMBINE_RULES || error("combine must be one of $(COMBINE_RULES)")
+    logz = Float64[isfinite(x) ? x : -Inf for x in logz]            # a copy whose evidence failed gets no weight
+    all(==(-Inf), logz) && (logz = zeros(length(logz)))             # (all failed: nothing to go on, equal weights)
+    lab = copy_modes(feats, eps)
+    if rule === :evidence
+        w = exp.(logz .- maximum(logz)); w ./= sum(w)
+        return w, lab
+    elseif rule === :window
+        w = Float64.(logz .>= maximum(logz) - delta); w ./= sum(w)
+        return w, lab
+    end
+    nm = maximum(lab)
+    lz = [logmeanexp(logz[lab .== k]) for k in 1:nm]
+    wm = exp.(lz .- maximum(lz)); wm ./= sum(wm)
+    n = [count(==(k), lab) for k in 1:nm]
+    [wm[lab[i]] / n[lab[i]] for i in eachindex(lab)], lab
+end
 
 """
     fit(preps, bounds; gpu=CUDA.functional(), seed=1, prior=nothing, settings=nothing)
@@ -588,7 +657,8 @@ the experiment-design analyses). Returns one NamedTuple per trace with, for ever
     g_avail g_Na h_inf(rest);   g_Na  maximal conductance;   h_rest  h_inf at rest
 """
 function fit(preps, bounds; gpu::Bool=CUDA.functional(), seed::Int=1, prior=nothing, settings=nothing, box=nothing,
-             kappa=ones(length(preps)), replicas::Int=gpu ? REPLICAS : 2)
+             kappa=ones(length(preps)), replicas::Int=gpu ? REPLICAS : 2,
+             combine::Symbol=:evidence, mode_eps::Real=MODE_EPS, window_delta::Real=WINDOW_DELTA, keep_draws::Int=0)
     s = something(settings, gpu ? SETTINGS_GPU : SETTINGS_CPU)
     lb, ub = box === nothing ? prior_box(bounds) : box
     # the posterior can have separate modes that a single run sometimes misses: run `replicas` copies of
@@ -612,10 +682,21 @@ function fit(preps, bounds; gpu::Bool=CUDA.functional(), seed::Int=1, prior=noth
     end
     r = sample_posterior(f, lb, ub; groups=m * replicas, seed=seed, s...)
     rng = Xoshiro(seed + 77); rng_diag = Xoshiro(seed + 99)         # separate stream: the diagnostics change no result
+    rng_keep = Xoshiro(seed + 123)
+    floors = floors_for(combine)
     map(eachindex(preps)) do j
         p = preps[j]
         reps = [(k - 1) * m + j for k in 1:replicas]
-        w = exp.(r.logz[reps] .- maximum(r.logz[reps])); w ./= sum(w); cw = cumsum(w)
+        # what each posterior copy found (for judging whether the copies agree and for combining them): its log
+        # evidence, best fit and the medians of 200 of its draws
+        replica_summary = map(reps) do g
+            smp = [_derived(view(r.info, :, (g - 1) * r.chains + rand(rng_diag, 1:r.chains), rand(rng_diag, 1:s.draws)), p.n, kappa[j], rng_diag)
+                   for _ in 1:200]
+            (logz=r.logz[g], best_nll=r.mode.nll[g], I_Na=median(v.I_Na for v in smp), g_open=median(v.g_open for v in smp),
+             g_avail=median(v.g_avail for v in smp), h_rest=median(v.h_rest for v in smp))
+        end
+        feats = Float64[log(max(getfield(c, q), 1e-9)) for c in replica_summary, q in (:I_Na, :g_open, :g_avail)]
+        w, modes = copy_weights(r.logz[reps], feats; rule=combine, eps=mode_eps, delta=window_delta); cw = cumsum(w)
         npool = r.chains * s.draws
         picks = map(1:npool) do _                       # replica by evidence, then a particle and snapshot of it
             g = reps[min(searchsortedfirst(cw, rand(rng)), replicas)]
@@ -626,25 +707,27 @@ function fit(preps, bounds; gpu::Bool=CUDA.functional(), seed::Int=1, prior=noth
         summary = map(QUANTITIES) do q
             x = vec([getfield(v, q) for v in samples])
             md, lo, hi = median(x), quantile(x, 0.05), quantile(x, 0.95)
-            if haskey(FLOOR, q)
-                half = 1.645 * sqrt((log(max(hi, 1e-9) / max(lo, 1e-9)) / 3.29)^2 + getfield(FLOOR, q)^2)
+            if haskey(floors, q)
+                half = 1.645 * sqrt((log(max(hi, 1e-9) / max(lo, 1e-9)) / 3.29)^2 + getfield(floors, q)^2)
                 lo, hi = md * exp(-half), md * exp(half)
             end
             q => (median=md, lo=lo, hi=hi)
         end
         mm = view(r.mode.info, :, gbest)
         thetas = reduce(hcat, [view(r.theta, :, i, k) for (i, k) in picks])
-        # what each posterior copy found (for judging whether the copies agree): its log evidence, best fit
-        # and the medians of 200 of its draws
-        replica_summary = map(reps) do g
-            smp = [_derived(view(r.info, :, (g - 1) * r.chains + rand(rng_diag, 1:r.chains), rand(rng_diag, 1:s.draws)), p.n, kappa[j], rng_diag)
-                   for _ in 1:200]
-            (logz=r.logz[g], best_nll=r.mode.nll[g], I_Na=median(v.I_Na for v in smp), g_open=median(v.g_open for v in smp),
-             g_avail=median(v.g_avail for v in smp), h_rest=median(v.h_rest for v in smp))
-        end
+        # every copy's own draws of all the derived quantities (for comparing ways of combining the copies offline)
+        replica_draws = keep_draws > 0 ? map(reps) do g
+            D = Matrix{Float32}(undef, length(QUANTITIES), keep_draws)
+            for c in 1:keep_draws
+                v = _derived(view(r.info, :, (g - 1) * r.chains + rand(rng_keep, 1:r.chains), rand(rng_keep, 1:s.draws)), p.n, kappa[j], rng_keep)
+                D[:, c] = Float32[getfield(v, q) for q in QUANTITIES]
+            end
+            D
+        end : nothing
         (; summary..., theta=r.mode.theta[:, gbest], best_g=(Float64(mm[10]), Float64(mm[11]), Float64(mm[12])),
          resid_ratio=sqrt(Float64(mm[13]) / p.n) / p.sigma, acceptance=mean(r.acceptance[reps]), stages=r.stages,
-         replica_weights=w, replica_summary=replica_summary,
+         replica_weights=w, replica_modes=modes, replica_summary=replica_summary, replica_draws=replica_draws,
+         combine=combine,
          samples_I_Na=vec([v.I_Na for v in samples]), samples_g_open=vec([v.g_open for v in samples]),
          samples_g_avail=vec([v.g_avail for v in samples]),
          samples_theta=thetas,

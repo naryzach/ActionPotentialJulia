@@ -1385,9 +1385,153 @@ On the seven least reproducible recordings, 48 independent posterior copies each
 * These two recordings have the largest available conductance of their genotypes (P and EPN), so
   they move the genotype ratios for that quantity noticeably, which is another reason to treat that
   comparison as tentative. Peak current and open conductance are essentially the same in every mode.
-* A mode-aware way of combining the copies (equal weight to the copies within a mode, modes weighted
-  by their evidence) would remove the single-mode scatter. It changes the published intervals, so it
-  needs recalibrating on simulated fibres first; it has not been adopted.
+* The copies can be combined differently from the evidence rule used above (next subsection).
+
+### Combining the copies: by evidence, by mode, or in a window
+
+The posterior copies of one recording can be merged in three ways (`--combine`; the default is still
+the original rule):
+
+| rule | weight of a posterior copy |
+|---|---|
+| `evidence` (default) | its own evidence estimate $Z_i$ |
+| `mode` | copies whose medians of peak current, open conductance and available conductance lie within a factor 1.6 of a neighbour's (chained) have found the same mode and count equally; a mode's weight is the mean of its copies' $Z_i$ |
+| `window` | the copies whose log evidence is within 12 of the best copy's count equally; the others do not count |
+
+`mode` is the mode-aware rule (equal weight inside a mode, modes weighted by their evidence). `window` was
+added after the first comparison on the recordings (see the lone-copy problem below); the width of 12 log
+units comes from the scatter of the copies' evidence on the recordings (SD up to 5.6 for a single mode),
+not from fitting the truth. Intervals use calibration
+floors repeated for each rule on the same 120 simulated fibres: 0.076, 0.119, 0.215 for `mode` and
+`window`. The same procedure on the evidence rule now gives 0.076, 0.120, 0.216 (the original
+calibration had 0.068, 0.118, 0.202; the sampling error of such a calibration is about 0.02).
+
+**Simulated fibres with known truth** (`analysis/conducted_combine_run.jl` and `conducted_combine_eval.jl`):
+120 fibres whose equations match the fit, and 60 each with squid-axon rate laws and with a drifting
+baseline, sampled with 48 copies of 1536 particles (24 copies for the last two). Disjoint subsets of
+the copies stand in for independent runs, with 4 copies (default effort) and 12 (heavy effort).
+Available conductance (the quantity whose answer wanders):
+
+| fibres | copies | rule | median error | 90th percentile error | disagreement between runs, 90th percentile | pairs of runs differing by >15% | floor | 90% half-width (log) |
+|---|---|---|---|---|---|---|---|---|
+| matched equations (120) | 4 | evidence | 11% | 49% | 5% | 2% | 0.216 | 0.38 |
+| | 4 | mode | 11% | 49% | 3% | 0% | 0.215 | 0.38 |
+| | 4 | window | 11% | 49% | 3% | 0% | 0.215 | 0.38 |
+| | 12 | evidence | 11% | 49% | 4% | 2% | 0.216 | 0.38 |
+| | 12 | mode | 11% | 49% | 2% | 0% | 0.214 | 0.38 |
+| | 12 | window | 11% | 49% | 2% | 0% | 0.214 | 0.38 |
+| squid-axon rate laws (60) | 4 | evidence | 23% | 73% | 15% | 9% | 0.304 | 0.57 |
+| | 4 | mode | 23% | 73% | 8% | 4% | 0.296 | 0.56 |
+| | 4 | window | 24% | 73% | 8% | 4% | 0.296 | 0.56 |
+| | 12 | evidence | 25% | 69% | 22% | 13% | 0.244 | 0.48 |
+| | 12 | mode | 23% | 72% | 4% | 2% | 0.250 | 0.50 |
+| | 12 | window | 24% | 73% | 5% | 0% | 0.298 | 0.56 |
+| baseline drift (60) | 4 | evidence | 17% | 64% | 7% | 3% | 0.250 | 0.45 |
+| | 4 | mode | 17% | 62% | 4% | 1% | 0.254 | 0.46 |
+| | 4 | window | 17% | 62% | 5% | 1% | 0.254 | 0.46 |
+| | 12 | evidence | 17% | 64% | 9% | 3% | 0.265 | 0.47 |
+| | 12 | mode | 17% | 60% | 3% | 2% | 0.243 | 0.44 |
+| | 12 | window | 17% | 60% | 3% | 2% | 0.243 | 0.44 |
+
+* **Accuracy and calibration do not depend on the rule.** The median and 90th-percentile errors agree
+  to within the sampling error, and so do the floors needed for 90% coverage. Peak current and open
+  conductance are the same to the percent (matched fibres, 4 copies: median errors 3% and 4%, floors
+  0.076 and 0.119 to 0.120 under all three). The one place where the evidence rule has the sharper
+  calibrated interval is the squid-type fibres at 12 copies (half-width 0.48 against 0.56 for `window`).
+* **`mode` and `window` repeat better.** The disagreement between independent runs (90th percentile)
+  falls by 30 to 80% depending on the fibres and the number of copies; for the squid-type fibres at
+  12 copies the share of pairs of runs that differ by more than 15% falls from 13% to 0 to 2%.
+* **The simulation understates the problem.** The evidence estimates of copies that found the same
+  mode scatter by 0.5 log units (SD, median over fibres; 1.0 for the squid-type fibres) against 0.6 to
+  5.6 on the recordings with one mode and 5 to 12 on those with several, and one of the 240 simulated fibres
+  has a second mode. The simulation shows that the new rules cost nothing; it cannot show their benefit
+  on the recordings that are hard.
+
+**Real recordings** (`analysis/conducted_combine_real.jl`, `conducted_combine_crossrun.jl`). Two
+independent 48-copy runs (seeds 51 and 52) of all thirty recordings, each copy's draws kept so that any
+rule can be applied to them. Largest disagreement in available conductance, per recording, between any
+two disjoint sets of copies (run A cut into sets of 4, 12 and 24 copies):
+
+| copies | rule | median | 90th percentile | worst | recordings off by >15% |
+|---|---|---|---|---|---|
+| 4 | evidence | 22% | factor 3.6 | factor 47 | 16 of 30 |
+| 4 | mode | 12% | factor 3.9 | factor 47 | 12 |
+| 4 | window | 10% | factor 1.9 | factor 33 | 11 |
+| 12 | evidence | 6% | 69% | factor 14.7 | 10 |
+| 12 | mode | 4% | 85% | factor 16.7 | 6 |
+| 12 | window | 4% | 33% | factor 36 | 4 |
+| 24 | evidence | 2.4% | 31% | factor 4.1 | 4 |
+| 24 | mode | 1.7% | 31% | factor 5.1 | 4 |
+| 24 | window | 1.7% | 10% | factor 4.1 | 3 |
+
+and between the two 48-copy runs (every recording against itself in the other run):
+
+| rule | median | 90th percentile | worst | recordings off by >15% |
+|---|---|---|---|---|
+| evidence | 1.4% | 38% | factor 6.7 | 7 of 30 |
+| mode | 0.9% | 12% | factor 5.2 | 2 |
+| window | 0.8% | 14% | factor 1.9 | 3 |
+| (all copies equal; not an option) | 0.8% | 3.5% | 7.7% | 0 |
+
+Peak current and open conductance agree between the runs to within 12% under every rule (median
+0.2% to 0.5%). Giving all copies the same weight is the most repeatable but reports the poorly fitting
+mode of VLT097 and CRF3112 (10 and 8 mS/µF), because most copies sit there.
+
+* **Typical recordings.** `mode` and `window` remove most of the seed-to-seed scatter that the
+  evidence rule leaves (CRF3609, CRF3611, CRF3619, CRF3620 and MTJH1703 differ by 19 to 65% between the
+  two runs under the evidence rule, by 1 to 7% under `mode`, by 1 to 25% under `window`).
+
+The recordings whose answer depends on a few copies, under each rule, in run A and run B (mS/µF; the
+earlier 48-copy runs gave VLT097 276 and 214, CRF3106 28 and 27, CRF3112 353 and 186, CRF3110 10.6):
+
+| recording | evidence A / B | mode A / B | window A / B |
+|---|---|---|---|
+| VLT097 | 34 / 225 | 34 / 176 | 117 (28 to 366) / 197 (57 to 490) |
+| CRF3106 | 86 / 27 | 93 / 26 | 26 / 26 |
+| CRF3112 | 220 / 226 | 202 / 175 | 211 / 109 (7 to 452) |
+| CRF3110 | 10.8 / 10.5 | 18.9 / 18.9 | 10.0 / 10.2 |
+
+* **VLT097: a ridge.** The copies lie along a ridge: available conductance runs from 33 to 220 mS/µF at
+  a nearly constant peak current (264 to 281), with $h_\infty$ at rest from 0.28 to 0.9. The evidence
+  estimates along it scatter by 8 log units, so whichever copy drew the highest value decides the
+  evidence and `mode` rules. `window` pools the ridge and gives a broad interval that covers all the
+  answers so far.
+* **CRF3106: one copy outranks 47.** In run A one copy found a second mode at 83 mS/µF with the highest
+  evidence (4 log units above the 47 others, which sit at 27); the evidence and `mode` rules follow it.
+  In run B all 48 copies agree at 25 to 27.
+* **CRF3110: `mode` and a lone copy.** One copy at 20 mS/µF (found by one copy in 48 in each run, with
+  evidence 0.7 and 1.3 log units below the best copy's) forms a mode of its own. Its single evidence
+  value is higher than the mean evidence of the 47 other copies (2.7 and 2.8 below), so it receives 88%
+  and 83% of the weight and `mode` reports 19 (9 to 39) where the others report 10 (8 to 25). Whether
+  that second mode carries that much of the posterior is not known.
+* **CRF3112: `window` and a poor mode.** In run B a few copies of the poorly fitting mode fall inside
+  the window (median 109, interval 7 to 452, against 211 and 226 from the evidence rule).
+* **Window width.** 12 is the compromise on these recordings: 6 leaves one copy in charge of VLT097
+  (34), and 20 lets the poor mode in for CRF3112 (median 8).
+
+**Genotype comparison.** Peak current and open conductance give the same ratios under every rule (run A:
+P/WT 1.38 to 1.39, EPN/WT 1.15 to 1.16, p = 0.036 to 0.038 and 0.44 to 0.46; open conductance 1.52 to
+1.53 and 1.23 to 1.24). Available conductance, in runs A and B:
+
+| ratio to WT | evidence | mode | window |
+|---|---|---|---|
+| P | 1.75 (p = 0.025) / 2.08 (0.038) | 1.79 (0.018) / 2.09 (0.021) | 2.00 (0.022) / 2.09 (0.024) |
+| EPN | 1.87 (0.15) / 1.64 (0.23) | 2.09 (0.072) / 1.80 (0.098) | 1.68 (0.19) / 1.55 (0.19) |
+
+The comparison keeps its sign and rough size under every rule (P about 1.8 to 2.1 times WT, EPN about
+1.5 to 2.1 times) and `window` gives the most similar answers in the two runs. It still rests on the
+three recordings above.
+
+**What this supports.**
+
+* Of the three rules `window` repeats best: with 12 copies, 4 recordings of 30 differ by more than 15%
+  between independent runs, against 10 for the evidence rule and 6 for `mode`. Its intervals widen on
+  the recordings where copies disagree, which is the honest report for a ridge. `mode` repeats about as
+  well on the typical recordings but follows lone copies.
+* None of them finds a rare mode that the copies miss, so the available conductance of VLT097 and
+  CRF3112 has to be read as a range of roughly 30 to 500 mS/µF and that of CRF3106 as 20 to 250.
+* The default has not been changed: `--combine window` (or `mode`) switches it, and a fresh
+  `--effort thorough` run takes about 22 minutes.
 
 ## Can the genotype be read from these estimates?
 

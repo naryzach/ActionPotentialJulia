@@ -86,6 +86,12 @@ function parse_commandline()
                        "conductance) or 'thorough' (48 posterior copies, about 22 minutes; finds the dominant " *
                        "mode on the few multimodal recordings). See the report."
             default  = "default"
+        "--combine"
+            help     = "--model conducted only: how the posterior copies of a recording are combined: " *
+                       "'evidence' (default; each copy is weighted by its estimated evidence), 'mode' " *
+                       "(copies that found the same mode count equally, modes are weighted by their evidence) or " *
+                       "'window' (copies whose evidence is within 12 log units of the best copy's count equally). See the report."
+            default  = "evidence"
         "--cores", "-c"
             help     = "Distributed worker processes for pmap (one trace per worker)"
             arg_type = Int
@@ -121,7 +127,9 @@ function main()
         gpu || println("No CUDA GPU found: fitting on the CPU with fewer samples (use -t 8 or more).")
         effort = args["effort"]
         effort in ("default", "heavy", "thorough") || error("--effort must be 'default', 'heavy' or 'thorough'")
-        workflow == "traces" ? main_conducted_traces(; gpu=gpu, effort=effort) : main_conducted_group()
+        combine = Symbol(args["combine"])
+        combine in ConductedAP.COMBINE_RULES || error("--combine must be 'evidence', 'mode' or 'window'")
+        workflow == "traces" ? main_conducted_traces(; gpu=gpu, effort=effort, combine=combine) : main_conducted_group()
         println("\nFinished.")
         return
     end
