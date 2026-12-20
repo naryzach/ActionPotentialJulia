@@ -2,13 +2,13 @@
 #
 # Sampling step of the comparison between ways of combining the posterior copies of one recording
 # (conducted.jl: combine=:evidence, the original rule, and combine=:mode). Every copy's own draws of the
-# derived quantities are saved, so that any rule can be applied afterwards (analysis/conducted_combine_eval.jl,
+# derived quantities are saved, so that any rule can be applied afterward (analysis/conducted_combine_eval.jl,
 # analysis/conducted_combine_real.jl) without sampling again, and so that disjoint subsets of the copies
 # can stand in for independent runs.
 #
 #   julia -t 16 --project=. analysis/conducted_combine_run.jl DATA EFFORT [seed] [copies]
-#     DATA    sim     120 simulated fibres whose equations match the fit (analysis/calib_cases_120.jls)
-#             squid | m2h | near | drift | matched   60 simulated fibres each that do NOT obey the fitted equations
+#     DATA    sim     120 simulated fibers whose equations match the fit (analysis/calib_cases_120.jls)
+#             squid | m2h | near | drift | matched   60 simulated fibers each that do NOT obey the fitted equations
 #                     (analysis/conducted_robustness.jl: squid-axon rate laws, m^2 h gating, recording site near the
 #                     stimulus, baseline drift; "matched" = the fitted equations)
 #             real    the 30 recordings
@@ -54,7 +54,7 @@ t00 = time()
 for (ci, idx) in enumerate(chunks)
     haskey(done, ci) && continue
     t0 = time()
-    fits = CA.fit(preps[idx], par_bounds; seed=SEED * 1000 + ci, settings=settings, replicas=replicas, keep_draws=KEEP)
+    fits = CA.fit(preps[idx], par_bounds; seed=SEED * 1000 + ci, settings=settings, replicas=replicas, keep_draws=KEEP, combine=:evidence)
     done[ci] = [(trace=idx[k], name=tracenames[idx[k]], summary=f.replica_summary, draws=f.replica_draws,
                  evidence=(I_Na=f.I_Na, g_open=f.g_open, g_avail=f.g_avail, g_Na=f.g_Na, h_rest=f.h_rest), resid=f.resid_ratio)
                 for (k, f) in enumerate(fits)]

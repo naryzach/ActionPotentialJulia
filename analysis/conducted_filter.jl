@@ -1,15 +1,15 @@
 # analysis/conducted_filter.jl
 #
-# The real fits leave a residual of about 1.3 times the baseline noise (simulated fibres: 0.8). One
+# The real fits leave a residual of about 1.3 times the baseline noise (simulated fibers: 0.8). One
 # physical candidate is smoothing in the recording chain: a sharp microelectrode and the amplifier and
-# anti-alias filters form a low-pass filter between the membrane and the digitised trace, and it would
+# anti-alias filters form a low-pass filter between the membrane and the digitized trace, and it would
 # be a different one in the 50 kHz and 200 kHz batches. The foot cannot show it (a first-order filter
 # leaves an exponentially growing foot exponential), but the upstroke would be blunted.
-# Test: the simulated fibres of the calibration, passed through a first-order low-pass of time
-# constant te before noise and quantisation, then processed by the production code. How much does it
+# Test: the simulated fibers of the calibration, passed through a first-order low-pass of time
+# constant te before noise and quantization, then processed by the production code. How much does it
 # bias the sodium estimates, and does it raise the residual to the level seen in the data?
 #
-# Run from the project root:  julia -t 16 --project=. analysis/conducted_filter.jl [fibres]
+# Run from the project root:  julia -t 16 --project=. analysis/conducted_filter.jl [fibers]
 ENV["GKSwstype"] = "100"
 const _ROOT = dirname(@__DIR__); cd(_ROOT)
 include(joinpath(_ROOT, "config.jl")); include(joinpath(_ROOT, "ActionPotential.jl"))
@@ -39,7 +39,7 @@ for te in TE
         s = round.((v .+ c.sigma .* randn(rng, length(v))) ./ QSTEP_ADC) .* QSTEP_ADC
         CA.prepare(c.t, s)
     end
-    t0 = time(); fits = CA.fit(preps, par_bounds; seed=1)
+    t0 = time(); fits = CA.fit(preps, par_bounds; seed=1, combine=:evidence)
     truth = Dict(:I_Na => [c.I_Na_true for c in cases], :g_open => [c.g_open_true for c in cases],
                  :g_avail => [c.g.g_Na * AM.infty_h(c.rest, c.p) for c in cases])
     for q in (:I_Na, :g_open, :g_avail)

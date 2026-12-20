@@ -51,7 +51,7 @@ function perm_p(y, g, a, b; n=100_000, rng=Xoshiro(1))
     k / n
 end
 
-# 95 % interval of the geometric-mean ratio b/a: resample fibres, and for each resampled fibre draw its
+# 95 % interval of the geometric-mean ratio b/a: resample fibers, and for each resampled fiber draw its
 # value from its own posterior (plus the calibration floor), so measurement uncertainty is included
 function ratio_ci(draws, g, a, b; floor=0.0, n=4000, rng=Xoshiro(2))
     ia = findall(==(a), g); ib = findall(==(b), g)
@@ -81,13 +81,13 @@ function group_statistics(table, samples, dir; floors=ConductedAP.FLOOR)
     end
     CSV.write(joinpath(dir, "group_statistics.csv"), stats)
     println("\nGenotype comparison (geometric-mean ratio to WT; 95 % interval includes measurement uncertainty)")
-    @printf("%-12s %-9s %6s %15s %8s | %-22s | fibres/group to see 20%% / 30%%\n", "quantity", "", "ratio", "95% interval", "p",
+    @printf("%-12s %-9s %6s %15s %8s | %-22s | fibers/group to see 20%% / 30%%\n", "quantity", "", "ratio", "95% interval", "p",
             "200 kHz only: ratio, p")
     for r in eachrow(stats)
         @printf("%-12s %-9s %6.2f   %5.2f - %5.2f %8.3f | %6.2f  p=%.3f        | %d / %d\n", r.quantity, r.comparison, r.ratio,
                 r.ci_lo, r.ci_hi, r.p, r.ratio_200kHz, r.p_200kHz, r.n_per_group_for_20pct, r.n_per_group_for_30pct)
     end
-    # strip plot with each fibre's interval
+    # strip plot with each fiber's interval
     order = Dict("WT" => 1, "P" => 2, "EPN" => 3)
     panels = map((CONDUCTED_QUANTITIES..., :peak_inward)) do q
         x = [order[k] for k in g] .+ 0.25 .* (rand(Xoshiro(5), length(g)) .- 0.5)
@@ -130,7 +130,7 @@ end
 # ---------------------------------------------------------------------------- entry points
 combine_label(c::Symbol) = c === :mode ? "mode-aware" : c === :window ? "window" : "evidence-weighted"
 
-function main_conducted_traces(; gpu::Bool=true, seed::Int=1, effort::String="default", combine::Symbol=:evidence)
+function main_conducted_traces(; gpu::Bool=true, seed::Int=1, effort::String="default", combine::Symbol=ConductedAP.DEFAULT_COMBINE)
     effort in ("default", "heavy", "thorough") || error("effort must be 'default', 'heavy' or 'thorough'")
     combine in ConductedAP.COMBINE_RULES || error("combine must be one of $(ConductedAP.COMBINE_RULES)")
     println("\n--- Conducted action potentials: individual recordings (", gpu ? "GPU" : "CPU", ", ", effort, " effort, ",
@@ -175,7 +175,8 @@ end
 function main_conducted_group()
     dir = conducted_dir()
     isfile(joinpath(dir, "per_trace.csv")) || error("no fits yet: run  julia --project=. main.jl -w traces  first")
-    # the fits were made with one rule for combining the posterior copies; the interval floors depend on it
+    # the fits were made with one rule for combining the posterior copies; the interval floors depend on it.
+    # (A result set without combine.txt predates the option and was made with the evidence rule, whatever the default is now.)
     combine = isfile(joinpath(dir, "combine.txt")) ? Symbol(strip(read(joinpath(dir, "combine.txt"), String))) : :evidence
     group_statistics(CSV.read(joinpath(dir, "per_trace.csv"), DataFrame), deserialize(joinpath(dir, "posterior.jls")), dir;
                      floors=ConductedAP.floors_for(combine))

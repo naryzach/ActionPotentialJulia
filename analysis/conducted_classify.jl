@@ -45,7 +45,7 @@ function lda_loo(X, yi, K; shrink=0.3)
 end
 acc(pred, yi) = mean(pred .== yi)
 
-standardise(X) = (X .- mean(X; dims=1)) ./ (std(X; dims=1) .+ 1e-12)
+standardize(X) = (X .- mean(X; dims=1)) ./ (std(X; dims=1) .+ 1e-12)
 majority = maximum(count(==(k), yi) for k in 1:3) / n
 @printf("n = %d (WT %d, P %d, EPN %d); 200 kHz: %d, 50 kHz: %d; majority-class rate %.2f\n\n", n, count(==(1), yi), count(==(2), yi),
         count(==(3), yi), count(==(1), batch), count(==(2), batch), majority)
@@ -63,7 +63,7 @@ end
 
 @printf("%-34s %9s   %-30s\n", "features", "LOO acc.", "permutation null within batch (mean, 95th pct) -> p")
 for (name, cols) in FEATURESETS
-    X = standardise(hcat(cols...)); a = acc(lda_loo(X, yi, 3), yi)
+    X = standardize(hcat(cols...)); a = acc(lda_loo(X, yi, 3), yi)
     nul = null_accs(X, yi, batch); p = (1 + count(>=(a - 1e-12), nul)) / (1 + length(nul))
     @printf("%-34s %9.2f   %.2f, %.2f -> p = %.3f\n", name, a, mean(nul), quantile(nul, 0.95), p)
 end
@@ -72,7 +72,7 @@ end
 println("\n200 kHz recordings only (WT vs P vs EPN with n = ", join((count(==(k), yi[batch .== 1]) for k in 1:3), " / "), "):")
 m = batch .== 1
 for (name, cols) in FEATURESETS[1:5]
-    X = standardise(hcat(cols...))[m, :]; yy = yi[m]
+    X = standardize(hcat(cols...))[m, :]; yy = yi[m]
     a = acc(lda_loo(X, yy, 3), yy)
     nul = null_accs(X, yy, ones(Int, length(yy)); nperm=2000); p = (1 + count(>=(a - 1e-12), nul)) / (1 + length(nul))
     @printf("%-34s %9.2f   %.2f, %.2f -> p = %.3f   (majority %.2f)\n", name, a, mean(nul), quantile(nul, 0.95), p,

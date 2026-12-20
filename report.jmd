@@ -7,7 +7,7 @@ date: "2026"
 # Introduction
 
 Tetrodotoxin (TTX) is a potent neurotoxin produced by newts of the genus *Taricha* that blocks voltage-gated sodium (Nav) channels.
-Garter snakes (*Thamnophis* spp.; the recordings analysed here are from *T. atratus*) in regions where they co-occur with *Taricha* have evolved striking resistance to TTX through
+Garter snakes (*Thamnophis* spp.; the recordings analyzed here are from *T. atratus*) in regions where they co-occur with *Taricha* have evolved striking resistance to TTX through
 amino acid substitutions in skeletal-muscle Nav channels (Nav1.4, encoded by *SCN4A*) [1,2].
 These substitutions alter channel gating kinetics and reduce TTX binding affinity, allowing snakes to survive toxic prey [3,4].
 
@@ -32,9 +32,9 @@ clinical diagnostics.
 **Secondary goal:** Determine whether the full set of HH parameters (rate constants for $m$, $h$, and $n$ gates) can distinguish
 the three genotypes, enabling classification of an unknown AP trace without prior knowledge of the snake's genotype.
 
-**Update, December 2026.** The recordings turn out to be *conducted* action potentials, which the
-injected-pulse stimulus model used in most of this report does not describe. The pipeline now fits them
-as conducted action potentials by default: see the section *The action potentials are conducted*.
+In December 2026 the recordings were found to be conducted action potentials, which the injected-pulse
+stimulus model used in most of this report does not describe. The pipeline now fits them as conducted
+action potentials by default (section "Conducted Action Potential Model").
 
 ---
 
@@ -63,7 +63,7 @@ $$\frac{dx}{dt} = \alpha_x(V)(1-x) - \beta_x(V)\,x$$
 
 with steady state $x_\infty = \alpha_x/(\alpha_x+\beta_x)$ and time constant $\tau_x = 1/(\alpha_x+\beta_x)$.
 
-The rate functions are parameterised as follows (all voltages in mV, rates in ms$^{-1}$):
+The rate functions are parameterized as follows (all voltages in mV, rates in ms$^{-1}$):
 
 **m-gate (Na$^+$ activation):**
 $$\alpha_m(V) = M_1 \cdot \text{softplus}(V - M_2), \qquad \beta_m(V) = \exp\!\left(\frac{V + M_7}{M_6}\right)$$
@@ -104,16 +104,16 @@ This replaces a naïve mean of the first 2 ms — which, in these short-baseline
 the trace), averages in the early upstroke and over-estimates rest by ~20 mV. See **Critical Findings** for the quantified
 impact of this correction.
 
-## Optimisation Strategy
+## Optimization Strategy
 
 Parameter fitting uses a two-stage pipeline:
 
 1. **Global search** — BlackBoxOptim.jl (Differential Evolution, 20 000 function evaluations; reduced from 500 000
    after the profile likelihood showed the extra precision only refines position within a flat valley — see
    **Critical Findings**) over physiologically bounded search ranges.  Bounds are derived from known ranges reported in
-   the HH literature and constrain the optimiser to physically meaningful solutions.
+   the HH literature and constrain the optimizer to physically meaningful solutions.
 
-2. **Local refinement** — Nelder-Mead simplex optimisation (5 000 iterations) in *scaled* parameter space
+2. **Local refinement** — Nelder-Mead simplex optimization (5 000 iterations) in *scaled* parameter space
    ($x = \theta/|\theta_0|$, equivalent to R's `parscale`, so all parameters step by the same relative amount)
    starting from the global-search solution, with a penalty term enforcing the physiological bounds:
    $$\text{score}_{bounded} = \text{score} + 10^6 \sum_\theta \max(0,\,\theta_{lb}-\theta)^2 + \max(0,\,\theta-\theta_{ub})^2$$
@@ -123,9 +123,9 @@ Parameter fitting uses a two-stage pipeline:
 $$\mathcal{L} = \sum_{t \in \text{quiescent}} (V_{sim} - V_{RMP})^2 \;+\; 5 \sum_{t \in \text{peak}} (V_{sim} - V_{exp})^2 \;+\; \sum_{t \in \text{post-peak}} (V_{sim} - V_{exp})^2$$
 
 The **quiescent** term covers the window *before* the stimulus and *after* the AP, where the model must sit at rest
-($V_{RMP}$). It is essential: without it, the optimiser exploited regions outside the scored window to let the model
+($V_{RMP}$). It is essential: without it, the optimizer exploited regions outside the scored window to let the model
 **oscillate intrinsically**, so that a **spontaneous** spike happened to land near the experimental AP — the stimulus was
-not driving the response (see **Critical Findings**). Penalising non-rest behaviour forces the stimulus to drive a single
+not driving the response (see **Critical Findings**). Penalizing non-rest behavior forces the stimulus to drive a single
 AP and the membrane to return to a stable resting state. The five-fold weighting on the peak region biases the fit toward
 accurate reproduction of AP amplitude and timing, which are the features most sensitive to $\bar{g}_{Na}$ and the kinetic
 parameters.
@@ -133,7 +133,7 @@ parameters.
 The ODE system is solved with the Rosenbrock23 stiff solver (relative and absolute tolerances $10^{-4}$ — tightening to
 $10^{-5}$ multiplies every solve's cost with no visible change to AP shape, since the forced tstops below already
 resolve the pulse) using forced
-time stops distributed *across* the stimulus pulse (not only at its onset and offset), so the brief depolarisation is
+time stops distributed *across* the stimulus pulse (not only at its onset and offset), so the brief depolarization is
 fully resolved and never stepped over by the adaptive solver. The GPU ensemble path (below) enforces the same
 guarantee via a `dtmax` bound rather than `tstops`: passing `tstops` to the GPU kernel was tested directly and found
 to hang indefinitely on a fraction of the wide (±90%) Sobol-sampled parameter draws used by the grid search (some of
@@ -144,9 +144,9 @@ that failure mode. See the comment above `stim_dtmax` in `gpu_grid_search!` for 
 
 The **group-level workflow** fits every individual trace from $N_{tbl} = 25$ different initial-condition tables generated
 by a Sobol low-discrepancy sequence.  Each table randomly varies the **fixed** parameters ($H_*$, $N_1$, $N_2$, $g_{Leak}$)
-by $\pm 25\%$ while the **optimised** parameters ($N_6, N_7, M_6, M_7, M_1, M_2, \bar{g}_{Na}, \bar{g}_K, V_{RMP}$) are
-determined by the two-stage optimiser.  This multi-start approach robustly explores the parameter space and provides the
-replicate structure needed for mixed-effects modelling.
+by $\pm 25\%$ while the **optimized** parameters ($N_6, N_7, M_6, M_7, M_1, M_2, \bar{g}_{Na}, \bar{g}_K, V_{RMP}$) are
+determined by the two-stage optimizer.  This multi-start approach robustly explores the parameter space and provides the
+replicate structure needed for mixed-effects modeling.
 
 **Statistical model** — for each parameter $\theta$, a linear mixed-effects model is fitted:
 
@@ -175,11 +175,11 @@ Model-independent features are extracted directly from the voltage trace to comp
 | Max upstroke rate | $\dot{V}_{max}$ | $\approx \bar{g}_{Na} \cdot m^3 h \cdot (V_{thr} - E_{Na}) / C_m$; direct proxy for peak $I_{Na}$ |
 | Threshold voltage | $V_{thr}$ | Voltage at $\dot{V}_{max}$ |
 | AP duration (50%) | APD50 | Width at half-amplitude; sensitive to $\bar{g}_K$ and $\bar{g}_{Na}$ |
-| Afterhyperpolarisation | AHP | Minimum post-spike voltage relative to RMP; reflects $I_K$ tail |
+| Afterhyperpolarization | AHP | Minimum post-spike voltage relative to RMP; reflects $I_K$ tail |
 
-### Time alignment and stimulus standardisation
+### Time alignment and stimulus standardization
 
-The raw recordings are a **loose crop**: how much pre-AP baseline a given file happens to contain is an artefact of how
+The raw recordings are a **loose crop**: how much pre-AP baseline a given file happens to contain is an artifact of how
 the data were saved, not biology — there is no reason two traces' upstrokes should occur at the same absolute time from
 the start of the file. All timing features (`t_peak_ms`, `t_threshold_ms`, and APD50's window) are therefore computed
 **relative to that trace's own fitted foot onset** ($t_0$, i.e. `ap.tot_wait` from `find_foot!` — see *Stimulus*, above),
@@ -188,7 +188,7 @@ every time as an offset from that point (`t_seg[idx] - t_seg[1]`). This is fit *
 trace's own experimental data, so an arbitrarily-cropped baseline cannot bias a timing comparison across traces or
 genotypes.
 
-Separately, the fitted synthetic stimulus is also **standardised in the one sense that matters for comparability**: its
+Separately, the fitted synthetic stimulus is also **standardized in the one sense that matters for comparability**: its
 total injected charge $Q = h \cdot d / (dim+1)$ is held at the **same fixed value for every trace** (derived once from
 the model's default stimulus parameters, never re-derived per trace) while `find_foot!` only adapts the onset $t_0$,
 duration $d$, and shape $dim$ to match each trace's own upstroke — so differences in fitted stimulus shape reflect how
@@ -198,14 +198,14 @@ each trace's real upstroke actually looks, not a varying amount of injected char
 ## Parameter Identifiability: Profile Likelihood for $\bar{g}_{Na}$
 
 To test whether $\bar{g}_{Na}$ is identifiable from the AP trace, a **profile likelihood** is computed:
-$\bar{g}_{Na}$ is fixed at a grid of values and all other optimised parameters are re-minimised at each fixed value.
+$\bar{g}_{Na}$ is fixed at a grid of values and all other optimized parameters are re-minimized at each fixed value.
 The resulting score-vs-$\bar{g}_{Na}$ curve is the profile likelihood; a narrow minimum confirms identifiability.
 The approximate 95% confidence interval is where the profile score exceeds the minimum by 1.92 (from the $\chi^2_1$ distribution).
 
 ## Implementation
 
-All analyses were performed in Julia 1.x using DifferentialEquations.jl (ODE solving), BlackBoxOptim.jl (global optimisation),
-Optim.jl (local refinement), MixedModels.jl (statistical models), Sobol.jl (quasi-random sequences), and Plots.jl (visualisation).
+All analyses were performed in Julia 1.x using DifferentialEquations.jl (ODE solving), BlackBoxOptim.jl (global optimization),
+Optim.jl (local refinement), MixedModels.jl (statistical models), Sobol.jl (quasi-random sequences), and Plots.jl (visualization).
 Parallel computation across traces used the built-in Distributed.jl framework.
 The `--gpu` option replaces the BlackBoxOptim global search with a custom CUDA.jl kernel (fixed-step exponential-integrator
 Hodgkin–Huxley, scoring inside the kernel, Float32) driven by a batched differential evolution + CMA-ES, with the exact CPU
@@ -245,7 +245,7 @@ sim_data = if isfile(group_data_path)
     end
     # Backfill indiv_id for All_sim_data.csv files written before this column
     # existed (see workflow_group_trace.jl) — needed for the (1 | indiv_id)
-    # LMM term in Statistical Modelling, below.
+    # LMM term in Statistical Modeling, below.
     if !("indiv_id" in names(df)) && "indiv" in names(df)
         df.indiv_id = string.(df.group, "_", df.indiv)
     end
@@ -281,9 +281,9 @@ Four faults were identified and corrected. Each was verified directly against th
 |---|---------|----------------------|-----------|
 | 1 | **RMP contamination** | Rest was estimated as `mean(first 2 ms)`, but the AP foot occurs only ~0.7–1.2 ms into each recording, so the 2 ms window averaged in the upstroke and **over-estimated rest by 16–24 mV** (WT trace 1: −59.7 vs true −78.5; trace 2: −42.6 vs −66.8; trace 3: −49.9 vs −71.6 mV). A ~20 mV baseline error corrupts $V_{init}$, the padded target, the foot threshold, and the scoring baseline. | Robust **pre-foot baseline**: a low-percentile rough rest → foot detection → mean of the genuinely pre-foot samples. Recovers rest to within ~1 mV of the trace start. |
 | 2 | **Stimulus collapse + mis-alignment** | The constant-charge foot objective (ported as a raw SSE) rewarded shrinking the window, so the pulse collapsed to $d\approx0.012$ ms (≈2 samples) with $h\approx1900$–$3900$, and the onset landed **0.04–1.44 ms before** the true foot. | Onset **anchored to the empirically detected foot**; only pulse **shape** $(d, dim)$ is fitted, under the original R objective (per-length mean + $h$-weighting). Onset now coincides with the foot ($\Delta = 0.000$ ms on all 30 traces); $d\approx0.06$–$0.29$ ms, $h\approx80$–$375$. |
-| 3 | **No parameter scaling** | Nelder-Mead's ~0.025 absolute simplex step floor dwarfed the smallest parameters (e.g. $N_1\approx0.004$), so they effectively never moved during local refinement. | Optimise in normalised space $x=\theta/|\theta_0|$ (equivalent to R's `optim` `parscale`), so every parameter steps by the same **relative** amount. |
-| 4 | **Under-resolved stimulus** | The adaptive solver, forced to stop only at the pulse **edges**, could step across the flat baseline and under-resolve the brief depolarisation. | Force $\ge 6$ solver stops *across* the pulse (tolerance kept at $10^{-4}$ for speed — the tstops, not a tighter tolerance, resolve the pulse). |
-| 5 | **Spontaneous oscillation ("AP by chance")** | The scored window covered only the AP itself, so the optimiser was free to drive the model into an **intrinsic oscillation**: a **spontaneous** spike landed near the experimental AP while additional spikes fired before and after it, outside the score. The stimulus was not causing the response. | Add a **quiescence term** — score the pre-stimulus and post-AP windows against rest, penalising any non-rest behaviour. The model now fires a single stimulus-driven AP and returns to a stable resting state. |
+| 3 | **No parameter scaling** | Nelder-Mead's ~0.025 absolute simplex step floor dwarfed the smallest parameters (e.g. $N_1\approx0.004$), so they effectively never moved during local refinement. | Optimize in normalized space $x=\theta/|\theta_0|$ (equivalent to R's `optim` `parscale`), so every parameter steps by the same **relative** amount. |
+| 4 | **Under-resolved stimulus** | The adaptive solver, forced to stop only at the pulse **edges**, could step across the flat baseline and under-resolve the brief depolarization. | Force $\ge 6$ solver stops *across* the pulse (tolerance kept at $10^{-4}$ for speed — the tstops, not a tighter tolerance, resolve the pulse). |
+| 5 | **Spontaneous oscillation ("AP by chance")** | The scored window covered only the AP itself, so the optimizer was free to drive the model into an **intrinsic oscillation**: a **spontaneous** spike landed near the experimental AP while additional spikes fired before and after it, outside the score. The stimulus was not causing the response. | Add a **quiescence term** — score the pre-stimulus and post-AP windows against rest, penalizing any non-rest behavior. The model now fires a single stimulus-driven AP and returns to a stable resting state. |
 
 The combined effect was large: corrected resting potentials, foot-aligned stimuli, and a dramatic improvement in achievable
 fit quality (the average-WT fit below is near-perfect where earlier fits were not).
@@ -317,7 +317,7 @@ end
 ## Profile likelihood: $\bar{g}_{Na}$ is non-identifiable
 
 $\bar{g}_{Na}$ was fixed at a logarithmic grid from 10 to 400 mS/cm²; at each value **all** other channel and conductance
-parameters were re-optimised (scaled, bounded, multi-start). An identifiable parameter yields a best-SSE curve with a clear
+parameters were re-optimized (scaled, bounded, multi-start). An identifiable parameter yields a best-SSE curve with a clear
 minimum (a "well"); here the curve is **flat**.
 
 ```julia; echo=false
@@ -344,7 +344,7 @@ so the **voltage waveform** carries very little information about the absolute s
 is the **rate** of the upstroke — and that information is nearly invisible to a sum-of-squares objective on voltage. With
 $\bar{g}_K$ and the gating kinetics free to compensate, a continuum of $(\bar{g}_{Na},\,\bar{g}_K,\,\text{kinetics})$
 combinations reproduces any given trace. (Notably, the original R analysis partly avoided this through a **coordinate-descent**
-split that fitted the Na parameters against the upstroke window and the K parameters against repolarisation separately —
+split that fitted the Na parameters against the upstroke window and the K parameters against repolarization separately —
 isolating $\bar{g}_{Na}$'s effect to the phase it actually controls. The single joint fit in the Julia port removed that
 safeguard.)
 
@@ -353,7 +353,7 @@ safeguard.)
 1. **The primary goal as originally framed — reading absolute $\bar{g}_{Na}$ off a single AP trace by waveform fitting — is
    not achievable for this preparation.** A $\bar{g}_{Na}$ from a free fit is one arbitrary point on a flat valley floor and
    cannot be compared across genotypes. Any previously reported between-group $\bar{g}_{Na}$ differences obtained this way
-   are artefacts of where the optimiser happened to stop.
+   are artifacts of where the optimizer happened to stop.
 
 2. **The biological signal lives in the maximum upstroke velocity $\dot{V}_{max}$ — but it is partial and must be
    measured carefully.** At the peak of the upstroke $C_m\,\dot{V}_{max} \approx \bar{g}_{Na}\,m^3 h\,(E_{Na}-V)$, so
@@ -389,7 +389,7 @@ whether a smaller, **biologically-motivated** free set — the rest of the kinet
 freeing only $\bar{g}_{Na}$ and a deliberately chosen handful of partners — recovers a well-defined optimum.
 
 This was tested directly: profile likelihood for $\bar{g}_{Na}$ (same method as above — fix $\bar{g}_{Na}$ on a grid,
-re-optimise whatever else is free at each point) was repeated for five progressively larger free sets, from $\bar{g}_{Na}$
+re-optimize whatever else is free at each point) was repeated for five progressively larger free sets, from $\bar{g}_{Na}$
 completely alone up to the original 8-parameter baseline, on a single real WT trace:
 
 ```julia; echo=false
@@ -436,11 +436,11 @@ of *which* values you fixed — telling you about your assumptions more than abo
 
 > **This table turned out to be over-optimistic — see the correction below.** The caveat originally written here said
 > exactly what was wrong with it: *"a single WT trace, a coarse 15-point grid... a stronger version of this analysis
-> would run it across all traces"* and re-optimise properly. That follow-up was run, and it changes the conclusion.
+> would run it across all traces"* and re-optimize properly. That follow-up was run, and it changes the conclusion.
 
 ### Correction: the same test with a genuine global search, across three traces
 
-Each row above was re-optimised with a **single Nelder-Mead run per grid point**, started from `par_0`. Re-examining the
+Each row above was re-optimized with a **single Nelder-Mead run per grid point**, started from `par_0`. Re-examining the
 raw numbers: for the 3- and 4-parameter subsets, the SSE hits an *identical* value (≈5,559,189, the "no AP fired"
 penalty) at every $\bar{g}_{Na}$ above ~90 — the same number repeated across a dozen grid points. That is the signature
 of Nelder-Mead getting stuck in the no-fire basin from one starting point, not evidence the trace forbids high
@@ -487,7 +487,7 @@ above).
 
 ### A literature-motivated direct test across all real traces
 
-The subsets tried above fix kinetics at `par_0` — the model's default parameterisation, with no independent claim to be
+The subsets tried above fix kinetics at `par_0` — the model's default parameterization, with no independent claim to be
 correct for any particular genotype. A better-grounded version of the same idea is possible here specifically: according
 to PubMed, [Del Carlo et al., "Coevolution with toxic prey produces functional trade-offs in sodium channels of
 predatory snakes"](https://doi.org/10.1101/2023.12.08.570760) (eLife reviewed preprint
@@ -499,7 +499,7 @@ report's "EPN" label exactly) and report, from whole-cell/noise-analysis electro
 - Voltage-dependence of **inactivation** ($h$-gate) is likewise **unchanged**.
 - Only current *magnitude* differs: EPN's unitary Na$^+$ conductance is **~29–30% lower** than WT ($p=0.032$).
 
-That is real, allele-specific justification — not just "the default parameterisation" — for holding every gating
+That is real, allele-specific justification — not just "the default parameterization" — for holding every gating
 parameter fixed at `par_0` and freeing only $\bar{g}_{Na}$ (and, since $g_K$ is outside the scope of that Na-channel
 study, a $\bar{g}_{Na}+\bar{g}_K$ variant as a check). `analysis/gNa_fixed_kinetics_by_group.jl` refit **all 30 real
 traces** this way (not the 750 Sobol-perturbed group-workflow fits) and compared $\bar{g}_{Na}$ directly across WT/P/EPN.
@@ -516,14 +516,14 @@ flagged elsewhere in this report as a likely data-quality outlier. The medians a
 correctly-signed, consistent group effect. **Conclusion: even with literature-grounded (not arbitrary) fixed kinetics,
 this dataset's per-trace noise — RMP heterogeneity, small per-group $N$, at least one clear outlier — swamps the
 expected genotype effect on $\bar{g}_{Na}$**, consistent with the group-level mixed model's own null result for fitted
-$\bar{g}_{Na}$ (see *Statistical Modelling*). This is a real data/power limitation, not a fixable coding gap.
+$\bar{g}_{Na}$ (see *Statistical Modeling*). This is a real data/power limitation, not a fixable coding gap.
 *Reproducibility:* `analysis/gNa_fixed_kinetics_by_group.jl`.
 
 ### A tool for exploring this by hand
 
 `interactive_sliders.jl` (open with `julia -e 'using Pluto; Pluto.run(notebook="interactive_sliders.jl")'`) now overlays a
 real experimental trace (choose genotype and trace index) on the simulated AP **and reports the live score using the
-exact objective `optimize!` minimises**, updating in real time as parameters are adjusted. This turns the identifiability
+exact objective `optimize!` minimizes**, updating in real time as parameters are adjusted. This turns the identifiability
 question above into something explorable by hand: fix a subset of parameters at values you consider biologically
 motivated, tune the remaining few (starting from $\bar{g}_{Na}$ and $\bar{g}_K$) against a specific trace, and use the
 **Export Parameters** button to save the result to `initial_params.json` — which the automated pipeline loads
@@ -598,7 +598,7 @@ The previous `--gpu` global-search path (Sobol grid over the search space, evalu
 DiffEqGPU.jl/CUDA.jl) was audited end-to-end before being replaced. Two real bugs were found and fixed:
 
 1. **No stimulus force-check on GPU.** The CPU solver is given forced time-stops distributed across the stimulus pulse
-   (see *Optimisation Strategy*) so an adaptive integrator cannot step over the brief depolarisation. The GPU path had
+   (see *Optimization Strategy*) so an adaptive integrator cannot step over the brief depolarization. The GPU path had
    no equivalent — passing the same `tstops` to the GPU kernel was tested directly and found to **hang indefinitely**
    on a fraction of trajectories (reproduced repeatedly; a `dtmin`/`maxiters` safety net did not help). The GPU path
    now uses a `dtmax` bound instead, which gives the same "never skip the pulse" guarantee without that failure mode.
@@ -621,7 +621,7 @@ It was then benchmarked directly against BlackBoxOptim (CPU) on a real trace:
 **GPU is not faster here — it is roughly 35–50× slower per unit of search budget, and produces worse fits at equal
 budget.** Two compounding reasons, independent of the bugs above: (1) `EnsembleGPUKernel` batches every trajectory
 into one kernel launch that runs in lock-step, so the *slowest* trajectory in the batch — and a bounded-but-stiff HH
-parameter draw can still be very slow for an explicit, non-stiff-optimised method like `GPUTsit5` — sets the wall-time
+parameter draw can still be very slow for an explicit, non-stiff-optimized method like `GPUTsit5` — sets the wall-time
 for the *entire* batch, whereas the CPU path solves each trajectory independently and cheap failures don't hold up
 the others; (2) a static Sobol grid is a far less sample-efficient search strategy than BlackBoxOptim's adaptive
 differential evolution — CPU's best score improves 233× from 2,000→20,000 evaluations, while grid quality improves
@@ -641,7 +641,7 @@ Float64 storage, lock-step adaptive batches, a static grid), not the GPU.
 
 - **Genotype discrimination** is built on model-free features — chiefly $\dot{V}_{max}$, plus $V_{peak}$, AP amplitude,
   APD50, and AHP — which are robust and directly testable (see *AP Feature Analysis*, below).
-- **HH fitting** is retained for mechanistic visualisation and for the *identifiable* aspects (overall current balance,
+- **HH fitting** is retained for mechanistic visualization and for the *identifiable* aspects (overall current balance,
   kinetic *shapes*), but fitted $\bar{g}_{Na}$ values are flagged as non-identifiable and are **not** used for between-group
   inference.
 - The global-search budget was reduced 25× (500 000 → 20 000 evaluations) with no loss of fit quality, since the extra
@@ -655,7 +655,7 @@ Float64 storage, lock-step adaptive batches, a static grid), not the GPU.
 
 # Raw Experimental Traces
 
-Before fitting, we visualise all raw traces within each group to assess recording quality and inter-trace variability.
+Before fitting, we visualize all raw traces within each group to assess recording quality and inter-trace variability.
 Visual inspection reveals that the three genotypes differ systematically in AP shape — most noticeably in upstroke velocity
 and peak amplitude — motivating the parametric analysis that follows.
 
@@ -678,7 +678,7 @@ end
 
 # Model Kinetics
 
-The plots below visualise the steady-state gating curves ($m_\infty$, $h_\infty$, $n_\infty$) and time constants
+The plots below visualize the steady-state gating curves ($m_\infty$, $h_\infty$, $n_\infty$) and time constants
 ($\tau_m$, $\tau_h$, $\tau_n$) computed from the average fitted parameters for each group.
 
 These curves are the molecular fingerprint of each genotype's Nav1.4 channel: shifts in $h_\infty$ half-inactivation
@@ -737,7 +737,7 @@ end
 
 Decomposing the simulated AP into its ionic current components reveals how each channel type contributes to the
 waveform shape.  The sodium current ($I_{Na}$) drives the rapid upstroke; the potassium current ($I_K$) mediates
-repolarisation; the leak current ($I_{Leak}$) provides a voltage-restoring force throughout.
+repolarization; the leak current ($I_{Leak}$) provides a voltage-restoring force throughout.
 
 Differences in the ratio $I_{Na,peak} / I_{K,peak}$ across genotypes are expected given the Nav1.4 substitutions.
 
@@ -779,7 +779,7 @@ end
 The model was fitted to each experimental trace independently.
 Plots below show the simulated trace (blue) overlaid on the experimental recording (red dashed) with the stimulus
 current on the secondary axis (green dotted).
-Close agreement across baseline, upstroke, and repolarisation confirms that the optimiser has found a physiologically
+Close agreement across baseline, upstroke, and repolarization confirms that the optimizer has found a physiologically
 plausible parameter set for each recording.
 
 ```julia; echo=false
@@ -879,7 +879,7 @@ end
 
 # Group Analysis: Parameter Distributions
 
-The group-level workflow fits each trace from 25 different randomised initial-condition tables,
+The group-level workflow fits each trace from 25 different randomized initial-condition tables,
 yielding a distribution of fitted parameters per group.
 Box plots below show these distributions; systematic shifts between groups identify which channel
 properties are altered by the TTX-resistance mutations.
@@ -897,7 +897,7 @@ end
 ## Average Model Action Potential by Group
 
 Simulating the model with the group-average parameters shows the net functional consequence of the
-parameter shifts.  Differences in peak amplitude, upstroke velocity, and repolarisation time are
+parameter shifts.  Differences in peak amplitude, upstroke velocity, and repolarization time are
 directly interpretable in terms of the Nav1.4 mutations.
 
 ```julia; echo=false
@@ -910,7 +910,7 @@ end
 
 ---
 
-# Acquisition Confound and Feature Harmonisation
+# Acquisition Confound and Feature Harmonization
 
 **The recordings were not all acquired the same way, and the difference is confounded with genotype.** Reading the raw
 files (header row 4 = trace names; time column spacing) shows two sampling intervals:
@@ -924,31 +924,31 @@ files (header row 4 = trace names; time column spacing) shows two sampling inter
 Every 50 kHz trace comes from an animal with a lower CRF identifier (P: CRF2588–2722; EPN: CRF2942–3112), while the 200 kHz traces
 are CRF3355 and above (all WT are CRF3359–3620) or from other collections (EJE, MTJH, VLT, JSR) — so sampling rate marks an
 acquisition *cohort* (animals, date, rig, perhaps experimenter), and genotype is partly confounded with it. The voltage is also
-quantised at 0.305 mV (one ADC count), i.e. 61 mV/ms of single-sample $dV/dt$ at 0.005 ms but 15 mV/ms at 0.02 ms.
+quantized at 0.305 mV (one ADC count), i.e. 61 mV/ms of single-sample $dV/dt$ at 0.005 ms but 15 mV/ms at 0.02 ms.
 
 **Consequence for the model-free features.** The pipeline's `feat_max_dvdt` was `max(diff(V)/dt)` — a maximum over raw
-single-sample slopes. That statistic is biased upward by noise and quantisation, and more so the more samples there are on the
+single-sample slopes. That statistic is biased upward by noise and quantization, and more so the more samples there are on the
 steep part, so it is systematically larger for the 200 kHz traces (all WT). Concretely (`analysis/harmonized_features.jl`):
 
 - WT mean $\dot V_{max}$ was **511** mV/ms by the raw estimator but **233** mV/ms with a fixed-bandwidth filter on a common grid
   — the raw WT values of 1179, 870 and 732 mV/ms were noise spikes, not upstrokes. The apparent "EPN is 33% below WT" (340 vs 511)
-  disappears completely (harmonised EPN − WT = −0.5 mV/ms, $p=0.99$). *(An earlier draft of this report noted that raw
+  disappears completely (harmonized EPN − WT = −0.5 mV/ms, $p=0.99$). *(An earlier draft of this report noted that raw
   difference as matching the ≈30% conductance reduction published for the EPN channel [6]; that agreement was a coincidence of
-  the artefact and should not be cited.)*
+  the artifact and should not be cited.)*
 - Even within one genotype the raw feature tracks sampling rate: EPN fine- vs coarse-sampled traces differ by 448 vs 295 mV/ms
   (permutation $p=0.042$).
 - The raw `feat_t_threshold_ms` / `feat_V_threshold` (time and voltage of the maximum slope) were wrong in **7 of 30 traces**: the
   argmax over the whole trace landed on a noise spike 10–17 ms after the foot rather than on the ≈1 ms upstroke.
 
 **Fix** (now in `extract_ap_features`): the slope is a least-squares fit over a fixed *physical* window (0.08 ms) — so every
-trace has the same bandwidth whatever its sampling rate and quantisation is averaged down — and the steepest point is searched
+trace has the same bandwidth whatever its sampling rate and quantization is averaged down — and the steepest point is searched
 over the rising phase only (foot → peak). The in-module estimator reproduces an independent block-average-to-0.02-ms reference
 (r = 0.999, mean ratio 1.01) and shrinks the fine-vs-coarse gap in mean $\dot V_{max}$ from 44% to 7%. Regression tests pin this
-behaviour (`test/runtests.jl`).
+behavior (`test/runtests.jl`).
 
-## What the harmonised features show
+## What the harmonized features show
 
-Exact permutation tests (100 000 shuffles), 15 harmonised/legacy features (`analysis/harmonized_features.jl`):
+Exact permutation tests (100 000 shuffles), 15 harmonized/legacy features (`analysis/harmonized_features.jl`):
 
 ```julia; echo=false
 let f = joinpath("analysis", "harmonized_feature_tests.csv")
@@ -968,13 +968,13 @@ $p=0.012$). Its status, after stress-testing (`analysis/lead_scan.jl`):
 | within the 200 kHz stratum only (WT 9, P 6, EPN 3) | P − WT = +6.8 mV, $p=0.044$; EPN − WT = +5.1 mV, $p=0.38$ (only 3 EPN) |
 | within the 50 kHz stratum only (P 5, EPN 7) | EPN − P = +6.4 mV, $p=0.15$ |
 | adjusted for RMP **and** acquisition batch | ρ = 0.30, **$p=0.10$** |
-| leave-one-out nearest-centroid classification | 60% correct vs 33% by chance ($p=0.0045$) — but the feature was picked *after* seeing all 30 traces, so this is optimistic; with the 9 unselected harmonised shape features it is 50% ($p=0.075$) |
+| leave-one-out nearest-centroid classification | 60% correct vs 33% by chance ($p=0.0045$) — but the feature was picked *after* seeing all 30 traces, so this is optimistic; with the 9 unselected harmonized shape features it is 50% ($p=0.075$) |
 | foot-aligned waveform shape (V − RMP, 0–6 ms) | PERMANOVA $p=0.38$; strongest pointwise $F=2.6$ vs family-wise 5% threshold 7.8 — no time window separates the genotypes |
 
 **Reading.** This is a genuine *lead*, not a result. The effect has the biologically expected sign and ordering, survives RMP
 adjustment and single-trace deletion, and points the same way within both acquisition strata — but it is one of 14–15 features
 examined, it does not survive a Holm correction, and it weakens to $p\approx0.10$ once acquisition batch is adjusted for. Mechanistically
-it is plausible (a smaller sodium conductance needs more depolarisation before the regenerative current dominates, shifting the
+it is plausible (a smaller sodium conductance needs more depolarization before the regenerative current dominates, shifting the
 point of steepest rise to a higher voltage) but the stimulus-driven foot also shapes where the steepest point falls, so it is
 not a clean readout of $\bar{g}_{Na}$. A power calculation (`analysis/replication_power.jl`; pooled within-genotype SD 7.1 mV):
 if the raw EPN − WT difference (≈10 mV) were real, ≈9 traces per genotype give 80% power (what is already in hand); if the true
@@ -984,13 +984,13 @@ EPN recorded under the same settings — before this can be called anything more
 
 ## How well can a trace be assigned to a genotype?
 
-Nested leave-one-trace-out classification (`analysis/classification.jl`): standardisation, ANOVA-F feature ranking and the number of
+Nested leave-one-trace-out classification (`analysis/classification.jl`): standardization, ANOVA-F feature ranking and the number of
 features kept are all chosen *inside* each training fold; the permutation null re-runs that entire procedure on shuffled labels
 (300 shuffles). Majority-class accuracy is 36.7% ($n$ = 9/11/10).
 
 | feature set | best of centroid / LDA / 3-NN | Wilson 95% CI | permutation $p$ |
 |---|---|---|---|
-| harmonised shape features (14) | 46.7% | 30–64% | 0.22 |
+| harmonized shape features (14) | 46.7% | 30–64% | 0.22 |
 | shape features + sampling interval | 40.0% | 25–58% | 0.33 |
 | **sampling interval alone (no biology)** | **53.3%** | 36–70% | **0.04** |
 | fitted HH parameters (8) | 53.3% (centroid; LDA and 3-NN: 33%, 37%) | 36–70% | 0.07 |
@@ -1005,176 +1005,109 @@ P and EPN animals in that stratum come from different identifier ranges.
 
 ---
 
-# What Limits Identifiability, and What Is Identifiable
+# Identifiable Quantities and Their Limits
 
-The earlier sections establish that fitted $\bar{g}_{Na}$ cannot be used for genotype comparison. This section asks *why*, using
-the near-optimal fit ensembles and ≈12 million GPU-simulated action potentials, and finds the quantity that **is** determined.
+The earlier sections show that the fitted $\bar{g}_{Na}$ cannot be used to compare genotypes. This section examines the reason, using the near-optimal fit ensembles and about 12 million GPU-simulated action potentials, and identifies a quantity that the recordings do determine.
 
-## Peak sodium current is determined to ±7%; the conductance only to a factor of 3
+## Spread of the near-optimal fits
 
-Among the group workflow's fits that are about equally good (within 25% of that trace's best score; median 7 of 25 per trace),
-the spread of each quantity measures how well the waveform pins it down (`analysis/identifiable_combinations.jl`):
+Among the group workflow's fits that are about equally good (within 25% of that trace's best score; median 7 of 25 per trace), the spread of each quantity indicates how well the waveform determines it (`analysis/identifiable_combinations.jl`). The peak sodium current is determined to ±7%, and the conductance only to a factor of 3:
 
 | quantity | within-trace SD across near-optimal fits |
 |---|---|
-| $\bar{g}_{Na}$ | **1.09 in log units (a factor ≈3)** |
+| $\bar{g}_{Na}$ | 1.09 in log units (a factor of about 3) |
 | $\bar{g}_K$ | 0.44 |
-| peak $I_{Na}$ = $\max\,\bar g_{Na} m^3 h (V - E_{Na})$ | **0.07 (±7%)** |
+| peak $I_{Na}$ = $\max\,\bar g_{Na} m^3 h (V - E_{Na})$ | 0.07 (±7%) |
 | peak $I_K$ | 0.05 |
 | Na charge $\int I_{Na}\,dt$ | 0.11 |
 | $I_{Na}/I_K$ peak ratio | 0.04 |
 | $m$-gate midpoint $V_{1/2}$ | 1.3 mV |
 
-The pooled covariance of the near-optimal fits has one almost pure $\bar g_{Na}$ direction as its sloppiest axis (SD 27% of
-its log range) and $M_2$ as its stiffest (SD 2% of range): the waveform fixes the *current* and the activation threshold, and
-the conductance trades off against the rest. Across genotypes the peak Na current gives EPN/WT = 0.89 (bootstrap 95% CI
-0.59–1.29) and P/WT = 1.27 (0.98–1.66): per-trace precision (±7%) is not what limits this — the between-trace SD of log peak
-current is 0.42, which is.
+The pooled covariance of the near-optimal fits has one nearly pure $\bar g_{Na}$ direction as its sloppiest axis (SD 27% of its log range) and $M_2$ as its stiffest (SD 2% of range). The waveform therefore fixes the current and the activation threshold, and the conductance trades off against the other parameters. Across genotypes the peak sodium current gives EPN/WT = 0.89 (bootstrap 95% CI 0.59–1.29) and P/WT = 1.27 (0.98–1.66). The per-trace precision of ±7% does not limit this comparison; the between-trace SD of the log peak current, 0.42, does.
 
-## Why: the Na-inactivation curve
+## Sodium inactivation curve
 
-`analysis/sbi_information.jl` simulates plausible APs on the GPU under each real trace's stimulus and resting potential
-(30 conditions × 20 000–100 000 candidates per scenario; kinetics drawn around the fit with spread κ up to the **whole
-physiological box**, $\bar g_K$ free, 0.3–2 mV measurement noise plus ADC quantisation, implausible APs rejected) and asks how
-well the model-free features predict log $\bar g_{Na}$ versus log peak Na current (degree-2 ridge regression, 80/20 held-out):
+`analysis/sbi_information.jl` simulates plausible action potentials on the GPU under the stimulus and resting potential of each real trace (30 conditions × 20 000–100 000 candidates per scenario; kinetics drawn around the fit with spread κ up to the whole physiological box, $\bar g_K$ free, 0.3–2 mV measurement noise plus ADC quantization, implausible action potentials rejected). It then tests how well the model-free features predict log $\bar g_{Na}$ and log peak sodium current (degree-2 ridge regression, 80/20 held-out):
 
 | Na-inactivation ($h$-gate) parameters | kinetic prior | noise | $R^2$ log $\bar g_{Na}$ (error factor) | $R^2$ log peak $I_{Na}$ (error factor) |
 |---|---|---|---|---|
 | known exactly | ±2% … ±40% | 0.3 mV | 0.97–0.99 (×/÷1.1–1.2) | 0.99–1.00 (×/÷1.02–1.07) |
 | known exactly | whole box | 2 mV | 0.95 (×/÷1.28) | 0.97 (×/÷1.11) |
-| **uncertain by ±25%** | ±40% … whole box | 0.3–2 mV | **0.03–0.08 (×/÷3.1)** | 0.97–0.99 (×/÷1.06–1.11) |
+| uncertain by ±25% | ±40% … whole box | 0.3–2 mV | 0.03–0.08 (×/÷3.1) | 0.97–0.99 (×/÷1.06–1.11) |
 | uncertain by ±50% | ±40% … whole box | 0.3–2 mV | 0.01–0.04 (×/÷3.2) | 0.97–0.98 |
 
-Measurement noise and uncertainty in the activation/K kinetics barely matter. **What makes $\bar g_{Na}$ unrecoverable is
-uncertainty in the inactivation curve — i.e. in how many channels are available at rest — not noise and not the other
-kinetics.** The waveform determines $\bar g_{Na}\,m^3h\,(V - E_{Na})$; $\bar g_{Na}$ separates from $h$ only if $h(V)$ is known.
+Measurement noise and uncertainty in the activation and potassium kinetics have little effect. The conductance becomes unrecoverable when the inactivation curve is uncertain, that is, when the number of channels available at rest is not known. The waveform determines $\bar g_{Na}\,m^3h\,(V - E_{Na})$, and $\bar g_{Na}$ separates from $h$ only if $h(V)$ is known.
 
-## The real fits show the same entanglement
+## Trade-offs among the fitted parameters
 
-The fitted per-trace parameters are not independent channel properties. Across the 30 traces, $M_2$ (the $m$-gate
-threshold) tracks the resting potential at Spearman $\rho=+0.92$ ($p<10^{-4}$), $N_7$ at $-0.73$ and $\bar g_{Na}$ at $+0.74$,
-while none of them tracks genotype or acquisition batch. As resting potential depolarises, resting Na availability
-$h_\infty(\mathrm{RMP})$ falls and the fit raises $\bar g_{Na}$ to compensate. The combination the data *do* fix is the
-**rest-available conductance $\bar g_{Na}\,h_\infty(\mathrm{RMP})$** (`analysis/rest_available_conductance.jl`, same
-near-optimal ensembles):
+The fitted per-trace parameters are not independent channel properties. Across the 30 traces, $M_2$ (the $m$-gate threshold) correlates with the resting potential at Spearman $\rho=+0.92$ ($p<10^{-4}$), $N_7$ at $-0.73$ and $\bar g_{Na}$ at $+0.74$, while none of them correlates with genotype or acquisition batch. As the resting potential depolarizes, the resting sodium availability $h_\infty(\mathrm{RMP})$ falls and the fit raises $\bar g_{Na}$ to compensate. The combination that the data do fix is the rest-available conductance $\bar g_{Na}\,h_\infty(\mathrm{RMP})$ (`analysis/rest_available_conductance.jl`, same near-optimal ensembles):
 
 | quantity | within-trace SD (log) | between-trace SD (log) | ICC | correlation with RMP |
 |---|---|---|---|---|
 | fitted $\bar g_{Na}$ | 1.08 | 0.48 | 0.17 | +0.74 |
-| **$\bar g_{Na}\,h_\infty(\mathrm{RMP})$** | **0.11** | 0.46 | **0.94** | **−0.06** |
+| $\bar g_{Na}\,h_\infty(\mathrm{RMP})$ | 0.11 | 0.46 | 0.94 | −0.06 |
 
-It is ten times better determined within a trace, separates traces cleanly, and is free of the RMP entanglement. Its genotype
-comparison: **EPN/WT = 1.06 (95% bootstrap CI ≈0.80–1.38), P/WT = 1.29 (≈0.93–1.88), trend $p=0.57$**; the between-trace SD
-within genotype is 0.31 (WT), 0.52 (P), 0.32 (EPN). The ≈30% EPN reduction reported for the *unitary* conductance of the
-expressed channel [6] (ratio 0.70) lies outside the EPN interval — but total conductance is channel number × unitary
-conductance, so a compensating difference in channel density cannot be excluded, and EPN is mostly in the 50 kHz cohort. With a
-between-trace SD ≈0.4, detecting a 30% difference at 80% power would need ≈20 traces per genotype.
+Within a trace, this quantity is determined ten times better than $\bar g_{Na}$, it separates the traces (ICC 0.94), and it is not correlated with the resting potential. Its genotype comparison gives EPN/WT = 1.06 (95% bootstrap CI about 0.80–1.38), P/WT = 1.29 (about 0.93–1.88) and a trend $p=0.57$; the between-trace SD within genotype is 0.31 (WT), 0.52 (P) and 0.32 (EPN). The reduction of about 30% reported for the unitary conductance of the expressed EPN channel [6] (ratio 0.70) lies outside the EPN interval. Total conductance is the product of channel number and unitary conductance, so a compensating difference in channel density cannot be excluded, and most EPN recordings come from the 50 kHz cohort. With a between-trace SD of about 0.4, detecting a 30% difference at 80% power would need about 20 traces per genotype.
 
-## Can pooling traces rescue $\bar g_{Na}$?
+## Pooling of traces
 
-`analysis/pooled_identifiability.jl`: in an ideal synthetic world (known truth, shared parameters, 0.5 mV noise) the answer is yes —
-profile score as $\bar g_{Na}$ is moved to ×0.5…×2 and the other 12 parameters are re-fitted rises only ×1.3–1.5 (median) for one
-trace but ×5–10 for 3 traces and ×10–14 for 9 (the 30% change, ×0.7: 1.4 → 6.2 → 13.9), because different resting potentials act as a
-natural inactivation sweep. A shared-gating hierarchical fit (11 shared kinetic/$h$ parameters, per-trace $\bar g_{Na}$ and
-$\bar g_K$; `analysis/hierarchical_gna.jl`) recovers per-trace $\bar g_{Na}$ in that synthetic world with correlation 0.98 and RMS
-error 0.10 (×/÷1.11).
+In an ideal synthetic world (known truth, shared parameters, 0.5 mV noise), pooling traces does determine $\bar g_{Na}$ (`analysis/pooled_identifiability.jl`). The profile score, as $\bar g_{Na}$ is moved to ×0.5…×2 and the other 12 parameters are re-fitted, rises only ×1.3–1.5 (median) for one trace but ×5–10 for 3 traces and ×10–14 for 9 (for the 30% change, ×0.7: 1.4, 6.2 and 13.9), because different resting potentials act as a natural inactivation sweep. A shared-gating hierarchical fit (11 shared kinetic and $h$ parameters, per-trace $\bar g_{Na}$ and $\bar g_K$; `analysis/hierarchical_gna.jl`) recovers the per-trace $\bar g_{Na}$ in that synthetic world with correlation 0.98 and RMS error 0.10 (×/÷1.11).
 
-**On the real traces it does not work.** Under shared gating the weighted RMS residual is a median 9.3 mV (range 6.0–17.5; all 30
-traces >4 mV), against 1.1 mV (0.4–4.0) for each trace's own best fit, and the shared parameters run to their bounds
-($M_2=-115$ mV, bound $-120$). The reason is in the single-trace fits: the stiff kinetic parameters differ between traces far
-beyond their fit uncertainty (intraclass correlations 0.88 for $M_2$ [between-trace SD 5.8 mV vs 2.1 mV within], 0.82 $N_7$, 0.83
-$\bar g_K$, 0.74 $N_6$, 0.62 $M_1$), largely because they absorb each trace's resting potential. The recorded traces are not mutually
-consistent under one gating curve, so the pooling assumption fails and the EPN/WT ratio 0.75 [0.55, 1.02] that this fit returns is
-not reported as a result (`analysis/shared_gating_diagnostics.jl`).
+On the real traces the pooling does not work. Under shared gating the weighted RMS residual is a median of 9.3 mV (range 6.0–17.5; all 30 traces above 4 mV), against 1.1 mV (0.4–4.0) for the best fit of each trace, and the shared parameters reach their bounds ($M_2=-115$ mV, bound $-120$). The single-trace fits show the reason: the stiff kinetic parameters differ between traces far beyond their fit uncertainty (intraclass correlations 0.88 for $M_2$ [between-trace SD 5.8 mV against 2.1 mV within], 0.82 for $N_7$, 0.83 for $\bar g_K$, 0.74 for $N_6$ and 0.62 for $M_1$), largely because they compensate for the resting potential of each trace. The recorded traces are therefore not consistent with one gating curve, the pooling assumption fails, and the EPN/WT ratio of 0.75 [0.55, 1.02] returned by this fit is not reported as a result (`analysis/shared_gating_diagnostics.jl`).
 
-**Giving each trace its own stimulus scale improves the fit but loses the identifiability.** The same hierarchical fit with a
-third per-trace parameter, a multiplier on the fitted foot amplitude (the injected charge relative to cell capacitance is not
-standardised in the preparation; `analysis/hierarchical_gna.jl real q`):
+Giving each trace its own stimulus scale improves the fit but removes the identifiability. The same hierarchical fit with a third per-trace parameter, a multiplier on the fitted foot amplitude (the injected charge relative to cell capacitance is not standardized in the preparation; `analysis/hierarchical_gna.jl real q`), gave:
 
 | | shared gating | shared gating + per-trace stimulus scale | each trace's own fit |
 |---|---|---|---|
-| weighted RMS residual, median (range) | 9.3 mV (6.0–17.5) | **3.6 mV (1.3–20.4)** | 1.1 mV (0.4–4.0) |
+| weighted RMS residual, median (range) | 9.3 mV (6.0–17.5) | 3.6 mV (1.3–20.4) | 1.1 mV (0.4–4.0) |
 | traces above 4 mV | 30 / 30 | 11 / 30 | 1 / 30 |
 
-The residual improves in 28 of 30 traces and the shared parameters move away from most of their bounds. But the fitted scale spans
-0.42–2.38 (median 1.7; 6 traces at the upper limit of the search, 1 at the lower) and trades off against $\bar g_{Na}$
-(correlation of their logs $-0.74$). Per-trace $\bar g_{Na}$ again spans 16–516 mS/cm², with a within-genotype SD of ≈0.9–1.1 in
-log units, and correlates 0.86 with the non-identifiable single-trace values: **pooling no longer pins it down.** EPN/WT = 0.94
-(95% CI 0.39–2.29), which is uninformative. The misfit is concentrated in EPN (6 of 10 above 4 mV; four above 8 mV, including the
-trace with the −36.8 mV resting potential).
+The residual improves in 28 of 30 traces, and the shared parameters move away from most of their bounds. The fitted scale spans 0.42–2.38 (median 1.7; 6 traces at the upper limit of the search and 1 at the lower) and trades off against $\bar g_{Na}$ (correlation of their logs $-0.74$). The per-trace $\bar g_{Na}$ again spans 16–516 mS/cm², with a within-genotype SD of about 0.9–1.1 in log units, and it correlates 0.86 with the non-identifiable single-trace values, so the pooled fit no longer determines it. The EPN/WT ratio of 0.94 (95% CI 0.39–2.29) carries no information. The misfit is concentrated in EPN (6 of 10 above 4 mV; four above 8 mV, including the trace with the −36.8 mV resting potential).
 
-Limits of this run: the optimiser was still improving at its last generation, the scale range truncates some traces, and the
-variant was not first validated on synthetic data, so it is not known whether the lost identifiability is inherent to adding the
-scale or comes from the remaining misfit.
+The optimizer was still improving at its last generation, the scale range truncates some traces, and the variant was not validated first on synthetic data. It is therefore not known whether the loss of identifiability is inherent to adding the scale or results from the remaining misfit.
 
-## The voltage-of-steepest-upstroke lead is not a conductance effect
+## Voltage of the steepest upstroke
 
-In the simulated population a 30% $\bar g_{Na}$ *reduction* moves the voltage of the steepest upstroke by **−4 mV** (−3.6 to −4.2 mV
-across scenarios with known $h$-gate), whereas EPN is **+10 mV** above WT. Activation-threshold, $K$-kinetic and $\bar g_K$ changes of
-plausible size move it by ≲1 mV; the largest single effect is a 40% change in $M_1$ (−2 mV). A pure sodium-conductance change therefore
-predicts the wrong sign. The feature also depends on resting potential (ρ=+0.46) and on acquisition batch, and not on the fitted stimulus
-foot (|ρ| ≤ 0.06 with onset, duration, shape; the genotype trend is unchanged, $p=0.007$, after adjusting for them — it weakens only when
-acquisition batch is added, $p=0.13$; `analysis/lead_stimulus_confound.jl`). The lead is best read as a cohort or preparation difference
-until recordings with matched acquisition say otherwise.
+In the simulated population, a 30% reduction of $\bar g_{Na}$ moves the voltage of the steepest upstroke by −4 mV (−3.6 to −4.2 mV across scenarios with known $h$-gate), whereas the EPN recordings are +10 mV above WT. Changes of plausible size in the activation threshold, the potassium kinetics and $\bar g_K$ move it by 1 mV or less; the largest single effect is a 40% change in $M_1$ (−2 mV). A pure change in sodium conductance therefore predicts the wrong sign. The feature also depends on the resting potential (ρ=+0.46) and on the acquisition batch, but not on the fitted stimulus foot (|ρ| ≤ 0.06 with onset, duration and shape). The genotype trend is unchanged after adjusting for the foot ($p=0.007$) and weakens only when the acquisition batch is added ($p=0.13$; `analysis/lead_stimulus_confound.jl`). The difference may therefore reflect the cohort or the preparation until recordings with matched acquisition are available.
 
-## What is limiting
+## Summary of the limits
 
 | limit | evidence | consequence |
 |---|---|---|
 | Na-inactivation (resting availability) is unknown | $R^2(\bar g_{Na})$: 0.97 → 0.05 when $h$ is uncertain ±25%; peak $I_{Na}$ unaffected | $\bar g_{Na}$ unrecoverable; $\bar g_{Na}\,h_\infty$ and peak current are recoverable |
-| per-trace gating differs / absorbs RMP | $M_2$–RMP ρ=0.92; shared-gating RMS 9.3 vs 1.1 mV | pooling traces cannot substitute for measuring $h(V)$ |
+| per-trace gating differs and compensates for RMP | $M_2$–RMP ρ=0.92; shared-gating RMS 9.3 vs 1.1 mV | pooling traces cannot substitute for measuring $h(V)$ |
 | between-preparation variability | SD(log) of peak current 0.42, of $\bar g_{Na}h_\infty$ 0.46 | ≈20 traces/genotype to see a 30% difference |
 | acquisition confounded with genotype | all WT at 200 kHz; sampling interval alone classifies 53% | genotype effects not attributable |
 
-**What would remove them:** voltage-clamp (or a holding-potential series) on the same preparations to measure $h_\infty(V)$ and
-$I_{Na}$ directly; matched acquisition across genotypes; ≈20–30 traces per genotype. With those, $\bar g_{Na}\,h_\infty$ (±11% per
-trace today) is already precise enough for the comparison.
+Voltage clamp (or a holding-potential series) on the same preparations would measure $h_\infty(V)$ and $I_{Na}$ directly. The comparison would also need matched acquisition across genotypes and about 20–30 traces per genotype. With those, $\bar g_{Na}\,h_\infty$ (±11% per trace today) is already precise enough for the comparison.
 
 ---
 
-# The action potentials are conducted: the model used now
+# Conducted Action Potential Model
 
-*Added December 2026. This is now the default model (`main.jl --model conducted`). The
-injected-pulse pipeline described in the earlier sections is unchanged and available with
-`--model injected`.*
+This model is the default (`main.jl --model conducted`). The injected-pulse pipeline described in the earlier sections is unchanged and available with `--model injected`.
 
-## Why
+## Evidence for conduction
 
 ![Foot of every action potential on a log scale](report_images/conduction_foot_physics.png)
 
-The foot of the traces is exponential: a three-parameter exponential fits it as well as or better
-than a four-parameter power law in 27 of 30 traces. An exponential foot is what a **travelling**
-action potential produces, because it is charged by current from the already-active membrane next to
-it, and notes in the data files mention cropping away a stimulus artefact. At the recording site a
-travelling wave obeys
+The foot of the traces is exponential: a three-parameter exponential fits it as well as or better than a four-parameter power law in 27 of 30 traces. An exponential foot is what a traveling action potential produces, because the membrane at the recording site is charged by current from the already-active membrane next to it. Notes in the data files also mention cropping away a stimulus artifact. At the recording site a traveling wave obeys
 
 $$\tau \ddot V - \dot V = \frac{I_{ion}}{C}$$
 
-where $\tau$ is the time constant of the foot. The drive at the electrode is therefore the fibre's own
-axial current, not an injected pulse of fixed charge.
+where $\tau$ is the time constant of the foot. The drive at the electrode is therefore the axial current of the fiber itself and not an injected pulse of fixed charge.
 
-## How each recording is fitted
+## Fitting of each recording
 
-* The gates are driven by the measured voltage; the equation above is then solved for the model
-  voltage (a stable, fourth-order boundary-value solve), which is linear in the three conductances,
-  so they are found by bounded least squares for every candidate set of gating constants.
-* The foot time constant $\tau$ is fitted, starting from the foot estimate. The noise level is
-  integrated out.
-* Each fibre gets a posterior distribution (sequential Monte Carlo, several independent copies
-  weighted by how much of the posterior each found: four at the default effort, twelve with
-  `--effort heavy`, 48 with `--effort thorough`), so every number has a 90% interval.
-* Priors: the model's physiological bounds, and potassium channels activating at least three times
-  more slowly than sodium channels. Without the second, a family of solutions appears in which a huge
-  sodium current is cancelled by potassium current that opens just as fast.
+The gates are driven by the measured voltage, and the equation above is then solved for the model voltage (a stable, fourth-order boundary-value solve). The solution is linear in the three conductances, so bounded least squares gives them for every candidate set of gating constants. The foot time constant $\tau$ is fitted, starting from the foot estimate, and the noise level is integrated out.
 
-All 30 recordings take about a minute on the GPU at the default effort, about ten minutes with
-`--effort heavy` and about 22 minutes with `--effort thorough`. The line under "Results for the
-recordings" says which effort produced the saved fits shown there.
+Each fiber receives a posterior distribution (sequential Monte Carlo with several independent copies: four at the default effort, twelve with `--effort heavy` and 48 with `--effort thorough`), so every number has a 90% interval. The copies whose evidence estimate lies within 12 log units of the highest count equally (`--combine window`, the default; see "Combination of the posterior copies" below). The priors are the physiological bounds of the model and a requirement that potassium channels activate at least three times more slowly than sodium channels. Without the second prior, a family of solutions appears in which a very large sodium current is canceled by a potassium current that opens just as fast.
 
-## What one action potential determines
+All 30 recordings take about a minute on the GPU at the default effort, about ten minutes with `--effort heavy` and about 22 minutes with `--effort thorough`. The line under "Results for the recordings" states which effort and which way of combining the copies produced the saved fits shown there.
 
-Simulated cable fibres with known answers, processed exactly like the recordings
-(`analysis/conducted_robustness.jl`, 60 fibres per row).
+## Quantities determined by one action potential
+
+Simulated cable fibers with known answers were processed exactly like the recordings (`analysis/conducted_robustness.jl`, 60 fibers per row).
 
 | quantity | typical error, equations match | truth inside 90% interval | typical error, squid-type channel equations (coverage) |
 |---|---|---|---|
@@ -1183,12 +1116,9 @@ Simulated cable fibres with known answers, processed exactly like the recordings
 | available conductance $\bar g_{Na}h_\infty(V_{rest})$ | 12% | 93% | 19% (85%) |
 | $\bar g_{Na}$ | factor of 3: not determined | | |
 
-The first three also hold with $m^2h$ activation, with the recording site close to the stimulus and
-with slow baseline drift (errors of 3 to 15%). The intervals include extra width, calibrated on
-fibres with known answers, because the posterior alone was too narrow.
+The first three quantities also held with $m^2h$ activation, with the recording site close to the stimulus and with slow baseline drift (errors of 3 to 15%). The intervals include extra width, calibrated on fibers with known answers, because the posterior alone was too narrow.
 
-**$\bar g_{Na}$ needs one more measurement.** If $h_\infty$ at the resting potential were measured on the
-same fibre (a prepulse protocol), then (`analysis/conducted_design.jl`):
+The conductance $\bar g_{Na}$ would need one more measurement. If $h_\infty$ at the resting potential were measured on the same fiber (a prepulse protocol), the error in $\bar g_{Na}$ would be as follows (`analysis/conducted_design.jl`):
 
 | error of the $h_\infty(V_{rest})$ measurement | resulting error in $\bar g_{Na}$ |
 |---|---|
@@ -1197,33 +1127,18 @@ same fibre (a prepulse protocol), then (`analysis/conducted_design.jl`):
 | 10% | 13% |
 | 5% | 14% |
 
-**Or hold the fibre hyperpolarised.** One action potential gives $\bar g_{Na}h_\infty(V_{rest})$, and
-$h_\infty \to 1$ as the fibre is held more negative, so an action potential from a well hyperpolarised
-fibre should give $\bar g_{Na}$ itself, with no prepulse protocol. The same 96 simulated fibres (same
-channels and conductances), with the resting potential drawn from four ranges
-(`analysis/conducted_design_hold.jl`):
+Holding the fiber hyperpolarized is the alternative. One action potential gives $\bar g_{Na}h_\infty(V_{rest})$, and $h_\infty \to 1$ as the fiber is held more negative, so an action potential from a well hyperpolarized fiber should give $\bar g_{Na}$ itself without a prepulse protocol. The same 96 simulated fibers (same channels and conductances), with the resting potential drawn from four ranges, gave (`analysis/conducted_design_hold.jl`):
 
-| resting potential before the AP | true $h_\infty$ there (mean) | typical error in $\bar g_{Na}$ | error exceeded by 1 fibre in 10 | error in peak current |
+| resting potential before the AP | true $h_\infty$ there (mean) | typical error in $\bar g_{Na}$ | error exceeded by 1 fiber in 10 | error in peak current |
 |---|---|---|---|---|
 | −80 to −65 mV (the recordings' range) | 0.38 | factor 1.8 | factor 8 | 4% |
 | −92 to −82 mV | 0.83 | 19% | factor 2.2 | 2% |
 | −104 to −94 mV | 1.00 | 10% | factor 1.7 | 2% |
 | −116 to −106 mV | 1.00 | 11% | factor 1.6 | 3% |
 
-* The tail remains: about one fibre in ten has $\bar g_{Na}$ too high by a factor of 1.6 or more. The
-  peak current is right on those fibres; the posterior lets $h_\infty$ at the holding potential drift
-  down to about 0.3, with $\bar g_{Na}$ rising to compensate. The estimate of $\bar g_{Na}h_\infty$
-  itself carries an 8–12% error, which sets the floor.
-* The raw 90% intervals for $\bar g_{Na}$ contain the truth only 79–82% of the time in the three
-  hyperpolarised ranges; a calibrated extra width has not been measured yet, so quote these
-  intervals with care.
-* A prior requiring $h_\infty(-100\,\mathrm{mV}) \ge 0.9$ (all Nav channels are nearly fully available there)
-  trims the tail only slightly (the worst-decile error falls from a factor of 1.6–1.7 to 1.4–1.5) and
-  makes fibres in the recordings' own range much worse ($\bar g_{Na}$ three times too low, interval
-  coverage 60%). It is **not** used.
-* Practical point: the hyperpolarisation has to cover the stretch of fibre the action potential
-  travels (for example by lowering bath K⁺), not just the electrode's neighbourhood. This is a
-  simulation result; none of the present recordings were made this way.
+About one fiber in ten keeps a $\bar g_{Na}$ that is too high by a factor of 1.6 or more. The peak current is correct on those fibers; the posterior allows $h_\infty$ at the holding potential to drift down to about 0.3, with $\bar g_{Na}$ rising to compensate. The estimate of $\bar g_{Na}h_\infty$ itself carries an error of 8–12%, which sets the floor. The raw 90% intervals for $\bar g_{Na}$ contain the truth only 79–82% of the time in the three hyperpolarized ranges, so they are too narrow, and a calibrated extra width has not been measured.
+
+A prior requiring $h_\infty(-100\,\mathrm{mV}) \ge 0.9$ (all Nav channels are nearly fully available there) trims the tail only slightly (the error of the worst decile falls from a factor of 1.6–1.7 to 1.4–1.5) and makes fibers in the range of the recordings much worse ($\bar g_{Na}$ three times too low, interval coverage 60%), so it is not used. The hyperpolarization would have to cover the stretch of fiber that the action potential travels (for example by lowering bath K⁺), not only the neighborhood of the electrode. These results come from simulation; none of the present recordings was made this way.
 
 ## Results for the recordings
 
@@ -1252,15 +1167,9 @@ end
 
 ![Peak current, open and available conductance by genotype](report_images/conducted_genotype_comparison.png)
 
-How to read this:
+The EPN recordings show no reduction in sodium current: the ratio to WT is 1.17 for the peak current (95% interval 0.82 to 1.64). Heterologous recordings of the EPN channel (rat Nav1.4 carrying the snake mutations; preprint) found about 30% lower conductance with unchanged gating ([del Carlo et al. 2023](https://doi.org/10.1101/2023.12.08.570760)). The P recordings give higher values than WT (peak current ratio 1.38, $p=0.037$), but most P recordings used 50 kHz sampling and all WT recordings 200 kHz, and the difference is smaller within the 200 kHz recordings (1.17, $p=0.26$). Sampling rate itself is not the cause: thinning the 200 kHz recordings to 50 kHz changes the current by 1%. The difference therefore arises between recording batches or between animals, and these data cannot separate the two.
 
-* **EPN fibres show no reduction in sodium current.** Heterologous recordings of the EPN channel (rat
-  Nav1.4 carrying the snake mutations; preprint) found about 30% lower conductance with unchanged
-  gating ([del Carlo et al. 2023](https://doi.org/10.1101/2023.12.08.570760)).
-* **P fibres come out higher than WT**, but most P recordings used 50 kHz sampling and all WT 200 kHz,
-  and the difference shrinks within the 200 kHz recordings. Sampling rate itself is not the cause
-  (thinning the 200 kHz recordings to 50 kHz changes the current by 1%), so this is a difference
-  between recording batches or between animals that these data cannot separate.
+For the available conductance, the ratio to WT is 2.15 for P ($p=0.020$) and 1.23 for EPN ($p=0.41$). The EPN ratio was 1.63 ($p=0.21$) with the evidence rule for combining the posterior copies. The change comes from one recording, CRF3112, whose poorly fitting mode enters the window (see "Combination of the posterior copies").
 
 ### Each recording
 
@@ -1284,36 +1193,17 @@ end
 
 ## Cautions
 
-* The recordings are fitted less tightly than simulated fibres (residual about 1.3 times the noise
-  estimate, against 0.8). The excess is not concentrated on the upstroke
-  (`analysis/conducted_residuals.jl`): the residual is 1.5 times the noise estimate before the
-  upstroke, 1.3 on the rising phase and 1.27 after the peak, against 0.84, 0.85 and 0.82 for simulated
-  fibres. The residuals on the rise are also autocorrelated (lag-1 correlation +0.15; +0.22 in the
-  200 kHz recordings; simulated fibres −0.12). So the recording noise is larger and more correlated
-  than the noise estimate (from first differences of the baseline) assumes, and the white-noise
-  likelihood treats it as independent. The intervals on real data are probably too narrow, by roughly
-  15–25% (the factor $\sqrt{(1+\rho)/(1-\rho)}$ for a lag-1 correlation $\rho$ of 0.15 to 0.22). This
-  does not move the group comparison, whose spread comes from fibre-to-fibre differences (SD of log
-  about 0.4) rather than from measurement error (about 0.1).
-* Smoothing in the recording chain (electrode and amplifier filters; its time constant is not
-  recorded) would bias peak current and open conductance low, by about 6% for a time constant of
-  0.03 ms and 15% for 0.06 ms, and the fit quality would not show it (next section).
-* With the default sampling effort, three seeds agree to within 8% on peak current and open
-  conductance on almost every recording (a mode missed by one run costs a factor of 2.7 to 3 on two of
-  the thirty), but available conductance changes by more than half for about one recording in ten.
-  Treat it as tentative on real data. Section "More sampling effort" below gives what
-  `--effort heavy` does about it.
-* One EPN fibre (CRF2942) rests at −42 mV and is probably damaged. A single default run sometimes
-  lands in a second, broad solution with 2.7 times the current and an equally good fit; the heavy runs
-  (36 posterior copies in all) settle on the narrow one (peak current 168 µA/µF) every time, which is
-  also what the standard run reports.
+The recordings are fitted less tightly than simulated fibers: the residual is about 1.3 times the noise estimate, against 0.8. The excess is not concentrated on the upstroke (`analysis/conducted_residuals.jl`). The residual is 1.5 times the noise estimate before the upstroke, 1.3 on the rising phase and 1.27 after the peak, against 0.84, 0.85 and 0.82 for simulated fibers. The residuals on the rise are also autocorrelated (lag-1 correlation +0.15, or +0.22 in the 200 kHz recordings, against −0.12 for simulated fibers). The recording noise is therefore larger and more correlated than the noise estimate from first differences of the baseline assumes, and the white-noise likelihood treats it as independent. The intervals for the recordings are probably too narrow by roughly 15–25% (the factor $\sqrt{(1+\rho)/(1-\rho)}$ for a lag-1 correlation $\rho$ of 0.15 to 0.22). This does not change the group comparison, whose spread comes from fiber-to-fiber differences (SD of log about 0.4) rather than from measurement error (about 0.1).
 
-## Does smoothing in the recording chain matter?
+Smoothing in the recording chain (electrode and amplifier filters; the time constant is not recorded) would bias the peak current and the open conductance low, by about 6% for a time constant of 0.03 ms and 15% for 0.06 ms, and the quality of the fit would not show it (next section).
 
-A sharp microelectrode and the amplifier and anti-alias filters act as a low-pass filter between the
-membrane and the digitised trace. Its time constant $t_e$ is not recorded in the data files. The 120
-simulated fibres of the calibration were passed through a first-order low-pass before the noise and
-quantisation were added, and fitted exactly like the recordings (`analysis/conducted_filter.jl`):
+With the default sampling effort and the original evidence rule for combining the copies, three seeds agree to within 8% on peak current and open conductance for almost every recording; a mode missed by one run changes them by a factor of 2.7 to 3 on two of the thirty. The available conductance changes by more than half for about one recording in ten and should be treated as tentative. The section on sampling effort below describes the effect of `--effort heavy`.
+
+One EPN fiber (CRF2942) rests at −42 mV and is probably damaged. A single default run sometimes finds a second, broad solution with 2.7 times the current and an equally good fit. The heavy runs (36 posterior copies in all) gave the narrow solution (peak current 168 µA/µF) every time, which is also what the standard run reports.
+
+## Smoothing in the recording chain
+
+A sharp microelectrode and the amplifier and anti-alias filters act as a low-pass filter between the membrane and the digitized trace. The time constant $t_e$ of this filter is not recorded in the data files. The 120 simulated fibers of the calibration were passed through a first-order low-pass filter before the noise and quantization were added, and they were fitted exactly like the recordings (`analysis/conducted_filter.jl`):
 
 | time constant $t_e$ (cutoff) | bias in peak current | bias in open conductance | bias in available conductance | 90% interval for peak current contains the truth | residual / noise |
 |---|---|---|---|---|---|
@@ -1323,25 +1213,15 @@ quantisation were added, and fitted exactly like the recordings (`analysis/condu
 | 0.12 ms (1.3 kHz) | −33% | −37% | −28% | 12% | 0.83 |
 | 0.25 ms (0.64 kHz) | −52% | −63% | −71% | 2% | 0.88 |
 
-* **The fit does not show it.** The residual is the same at every $t_e$, and the fitted foot time
-  constant moves by at most 5% up to $t_e = 0.12$ ms, so the quality of a fit cannot tell a smoothed
-  recording from an unsmoothed one. The same holds for the real recordings' residuals, which are
-  no larger on the upstroke than elsewhere (previous section).
-* **The bias is in the sodium estimates.** Peak current and open conductance come out low by about 6%
-  for a time constant of 0.03 ms, and the 90% intervals stop containing the truth beyond that. Every
-  genotype is affected alike if the same recording chain was used throughout; a different electrode
-  or filter setting between batches would shift one batch against another by the amount in the
-  table, in a direction these data cannot give.
-* **What would settle it:** the step response of the recording chain (a calibration pulse through the
-  electrode, or the amplifier's filter setting) for each batch. The time constant could then be built
-  into the fit as a known smoothing of the model voltage. That has not been done.
+The fit does not show the smoothing. The residual is the same at every $t_e$, and the fitted foot time constant moves by at most 5% up to $t_e = 0.12$ ms, so the quality of a fit cannot distinguish a smoothed recording from an unsmoothed one. The residuals of the real recordings are likewise no larger on the upstroke than elsewhere (previous section).
+
+The bias appears in the sodium estimates. Peak current and open conductance are low by about 6% for a time constant of 0.03 ms, and the 90% intervals stop containing the truth beyond that. Every genotype is affected equally if the same recording chain was used throughout. A different electrode or filter setting between batches would shift one batch against another by the amount in the table, in a direction that these data cannot give.
+
+The step response of the recording chain (a calibration pulse through the electrode, or the amplifier's filter setting) for each batch would determine the time constant, which could then be built into the fit as a known smoothing of the model voltage. This has not been done.
 
 ## More sampling effort
 
-Every recording was fitted three times with the default effort (four posterior copies of 768
-particles) and three times with `--effort heavy` (twelve copies of 2048 particles; about ten minutes
-for the thirty recordings, `analysis/conducted_converge.jl`). The largest disagreement between any
-two seeds, per recording:
+Every recording was fitted three times with the default effort (four posterior copies of 768 particles) and three times with `--effort heavy` (twelve copies of 2048 particles; about ten minutes for the thirty recordings, `analysis/conducted_converge.jl`; the copies were combined by the original evidence rule). The largest disagreement between any two seeds, per recording:
 
 | quantity | default effort: median, 90th percentile, worst | recordings off by more than 15% | heavy effort: median, 90th percentile, worst | recordings off by more than 15% |
 |---|---|---|---|---|
@@ -1349,70 +1229,39 @@ two seeds, per recording:
 | open Na⁺ conductance | 1.6%, 8%, factor 3.0 | 2 | 0.7%, 2.5%, 7% | 0 |
 | available conductance | 15%, factor 2.5, factor 32 | 13 | 4.6%, 37%, factor 4.0 | 9 |
 
-* The default and heavy medians agree: peak current within 1.3% (90th percentile; worst 6.8%), open
-  conductance within 1.9% (worst 7.1%). The genotype comparison does not depend on the sampling
-  effort.
-* Available conductance is steadier but not settled. Nine recordings still differ by more than 15%
-  between heavy seeds, the worst being VLT097 (70, 217 and 93 mS/µF), CRF3106 (28, 111 and 28) and
-  CRF3112 (about 250 to 340).
+The default and heavy medians agree: peak current within 1.3% (90th percentile; worst 6.8%) and open conductance within 1.9% (worst 7.1%). The genotype comparison does not depend on the sampling effort. The available conductance is steadier at heavy effort but not settled: nine recordings still differ by more than 15% between heavy seeds, the largest differences being for VLT097 (70, 217 and 93 mS/µF), CRF3106 (28, 111 and 28) and CRF3112 (about 250 to 340).
 
-### Why: a census of 48 posterior copies
+### Sampling with 48 posterior copies
 
-On the seven least reproducible recordings, 48 independent posterior copies each
-(`analysis/conducted_modes.jl`; about 12 minutes) show two different problems.
+On the seven least reproducible recordings, 48 independent posterior copies each (`analysis/conducted_modes.jl`; about 12 minutes) show two different problems. These 48-copy runs, like the tables of seed-to-seed agreement above, used the original rule that weights each copy by its evidence estimate; the next subsection compares that rule with two others.
 
 | recording | what the 48 copies show | available conductance (mS/µF) |
 |---|---|---|
-| CRF3106, CRF3609, CRF3619, CRF3620, MTJH1703 | **one mode**: all 48 copies agree | 27, 9.0, 10, 27, 26 |
-| VLT097 | **several modes**; 39 copies (81%) sit in a mode with a much worse fit (best-fit error 67 log-likelihood units worse) and low evidence; the dominant mode (evidence $e^{11}$ to $e^{38}$ times larger, $h_\infty$ at rest about 0.9, peak current 265) is found by 6 copies | 9 in the poor mode; 267 in the dominant one |
-| CRF3112 | **several modes**; 40 copies (83%) sit in a worse-fitting mode (13.5 units worse); the dominant mode (evidence $e^{12}$ larger, peak current 305) is found by 5 copies | 8 in the poor mode; 277 in the dominant one |
+| CRF3106, CRF3609, CRF3619, CRF3620, MTJH1703 | one mode; all 48 copies agree | 27, 9.0, 10, 27, 26 |
+| VLT097 | several modes; 39 copies (81%) sit in a mode with a much worse fit (best-fit error 67 log-likelihood units worse) and low evidence; the dominant mode (evidence $e^{11}$ to $e^{38}$ times larger, $h_\infty$ at rest about 0.9, peak current 265) is found by 6 copies | 9 in the poor mode; 267 in the dominant one |
+| CRF3112 | several modes; 40 copies (83%) sit in a worse-fitting mode (13.5 units worse); the dominant mode (evidence $e^{12}$ larger, peak current 305) is found by 5 copies | 8 in the poor mode; 277 in the dominant one |
 
-* **Single-mode recordings.** The seed-to-seed scatter comes from how the copies are combined, not
-  from the posterior. Copies are weighted by their own evidence estimates, which scatter enough that
-  one copy takes most of the weight, and the reported median is then that copy's. For CRF3609 the
-  weighted median is 16.6 although the mode's median is 9.0. All of these medians lie inside the
-  recording's 90% interval, which is wide (about a factor of 4).
-* **Multimodal recordings.** The evidence weighting does the right thing once a copy has found the
-  dominant mode. The difficulty is finding it: only about one copy in ten does, so a run with four
-  copies (the standard run) finds it roughly 40% of the time, and a run with twelve about 75%. The
-  standard run happened to find it for VLT097 (224) but not for CRF3112 (89, against 277 for the
-  dominant mode; its peak current, 327 against 305, differs by 7%). With 48 copies the pipeline gives
-  276 (120 to 636) for VLT097 and 353 (161 to 774) for CRF3112. `--effort thorough` runs 48 copies
-  for every recording (about 22 minutes); its run over all thirty recordings (another seed, three
-  recordings at a time) gives 214 (82 to 562) and 186 (70 to 491). That is the same dominant mode, with
-  medians that differ by up to a factor of 2 between runs because the evidence weights of the copies
-  inside that mode scatter; the intervals overlap throughout.
-* These two recordings have the largest available conductance of their genotypes (P and EPN), so
-  they move the genotype ratios for that quantity noticeably, which is another reason to treat that
-  comparison as tentative. Peak current and open conductance are essentially the same in every mode.
-* The copies can be combined differently from the evidence rule used above (next subsection).
+On the single-mode recordings, the seed-to-seed scatter comes from the way the copies are combined and not from the posterior. Under the evidence rule each copy is weighted by its own evidence estimate, and these estimates scatter enough that one copy takes most of the weight, so the reported median is that copy's. For CRF3609 the weighted median is 16.6 although the median of the mode is 9.0. All of these medians lie inside the 90% interval of the recording, which is wide (about a factor of 4).
 
-### Combining the copies: by evidence, by mode, or in a window
+On the multimodal recordings, the evidence weighting gives the dominant mode once a copy has found it, and the difficulty is finding it: only about one copy in ten does. A run with four copies (the standard run) therefore finds it roughly 40% of the time, and a run with twelve about 75%. The standard run found it for VLT097 (224) but not for CRF3112 (89, against 277 for the dominant mode; the peak current, 327 against 305, differs by 7%). With 48 copies the evidence rule gave 276 (120 to 636) for VLT097 and 353 (161 to 774) for CRF3112. `--effort thorough` runs 48 copies for every recording (about 22 minutes); its run over all thirty recordings (another seed, three recordings at a time) gave 214 (82 to 562) and 186 (70 to 491). These values come from the same dominant mode, with medians that differ by up to a factor of 2 between runs because the evidence weights of the copies inside that mode scatter, and the intervals overlap throughout.
 
-The posterior copies of one recording can be merged in three ways (`--combine`; the default is still
-the original rule):
+These two recordings have the largest available conductance of their genotypes (P and EPN), so they move the genotype ratios for that quantity noticeably, and the comparison is tentative for this reason as well. The peak current and the open conductance are essentially the same in every mode.
+
+### Combination of the posterior copies
+
+The independent posterior copies of one recording can be combined in three ways (`--combine`). The `window` rule has been the default since 2026-12-19, and `evidence` is the original rule.
 
 | rule | weight of a posterior copy |
 |---|---|
-| `evidence` (default) | its own evidence estimate $Z_i$ |
-| `mode` | copies whose medians of peak current, open conductance and available conductance lie within a factor 1.6 of a neighbour's (chained) have found the same mode and count equally; a mode's weight is the mean of its copies' $Z_i$ |
-| `window` | the copies whose log evidence is within 12 of the best copy's count equally; the others do not count |
+| `evidence` (original) | its own evidence estimate $Z_i$ |
+| `mode` | copies whose medians of peak current, open conductance and available conductance lie within a factor of 1.6 of a neighbor's (chained) have found the same mode and count equally; the weight of a mode is the mean of the $Z_i$ of its copies |
+| `window` (default) | the copies whose log evidence lies within 12 of the highest count equally; the others do not count |
 
-`mode` is the mode-aware rule (equal weight inside a mode, modes weighted by their evidence). `window` was
-added after the first comparison on the recordings (see the lone-copy problem below); the width of 12 log
-units comes from the scatter of the copies' evidence on the recordings (SD up to 5.6 for a single mode),
-not from fitting the truth. Intervals use calibration
-floors repeated for each rule on the same 120 simulated fibres: 0.076, 0.119, 0.215 for `mode` and
-`window`. The same procedure on the evidence rule now gives 0.076, 0.120, 0.216 (the original
-calibration had 0.068, 0.118, 0.202; the sampling error of such a calibration is about 0.02).
+The `mode` rule gives equal weight inside a mode and weights the modes by their evidence. The `window` rule was added after the first comparison on the recordings, which showed a problem with lone copies (described below). Its width of 12 log units comes from the scatter of the copies' evidence on the recordings (SD up to 5.6 for a single mode) and was not fitted to the truth. The intervals use calibration floors that were repeated for each rule on the same 120 simulated fibers: 0.076, 0.119 and 0.215 for `mode` and `window`. The same procedure for the evidence rule gives 0.076, 0.120 and 0.216 (the original calibration had 0.068, 0.118 and 0.202; the sampling error of such a calibration is about 0.02).
 
-**Simulated fibres with known truth** (`analysis/conducted_combine_run.jl` and `conducted_combine_eval.jl`):
-120 fibres whose equations match the fit, and 60 each with squid-axon rate laws and with a drifting
-baseline, sampled with 48 copies of 1536 particles (24 copies for the last two). Disjoint subsets of
-the copies stand in for independent runs, with 4 copies (default effort) and 12 (heavy effort).
-Available conductance (the quantity whose answer wanders):
+Simulated fibers with known truth (`analysis/conducted_combine_run.jl` and `conducted_combine_eval.jl`) were sampled with 48 copies of 1536 particles: 120 fibers whose equations match the fit, and 60 each with squid-axon rate laws and with a drifting baseline (24 copies for the last two). Disjoint subsets of the copies stand in for independent runs, with 4 copies (default effort) and 12 (heavy effort). The results for the available conductance, the quantity that varies most between runs, were:
 
-| fibres | copies | rule | median error | 90th percentile error | disagreement between runs, 90th percentile | pairs of runs differing by >15% | floor | 90% half-width (log) |
+| fibers | copies | rule | median error | 90th percentile error | disagreement between runs, 90th percentile | pairs of runs differing by >15% | floor | 90% half-width (log) |
 |---|---|---|---|---|---|---|---|---|
 | matched equations (120) | 4 | evidence | 11% | 49% | 5% | 2% | 0.216 | 0.38 |
 | | 4 | mode | 11% | 49% | 3% | 0% | 0.215 | 0.38 |
@@ -1433,24 +1282,9 @@ Available conductance (the quantity whose answer wanders):
 | | 12 | mode | 17% | 60% | 3% | 2% | 0.243 | 0.44 |
 | | 12 | window | 17% | 60% | 3% | 2% | 0.243 | 0.44 |
 
-* **Accuracy and calibration do not depend on the rule.** The median and 90th-percentile errors agree
-  to within the sampling error, and so do the floors needed for 90% coverage. Peak current and open
-  conductance are the same to the percent (matched fibres, 4 copies: median errors 3% and 4%, floors
-  0.076 and 0.119 to 0.120 under all three). The one place where the evidence rule has the sharper
-  calibrated interval is the squid-type fibres at 12 copies (half-width 0.48 against 0.56 for `window`).
-* **`mode` and `window` repeat better.** The disagreement between independent runs (90th percentile)
-  falls by 30 to 80% depending on the fibres and the number of copies; for the squid-type fibres at
-  12 copies the share of pairs of runs that differ by more than 15% falls from 13% to 0 to 2%.
-* **The simulation understates the problem.** The evidence estimates of copies that found the same
-  mode scatter by 0.5 log units (SD, median over fibres; 1.0 for the squid-type fibres) against 0.6 to
-  5.6 on the recordings with one mode and 5 to 12 on those with several, and one of the 240 simulated fibres
-  has a second mode. The simulation shows that the new rules cost nothing; it cannot show their benefit
-  on the recordings that are hard.
+The median and 90th-percentile errors agree between the rules to within the sampling error, and so do the floors needed for 90% coverage. Peak current and open conductance are the same to the percent (matched fibers, 4 copies: median errors 3% and 4%, floors 0.076 and 0.119 to 0.120 under all three rules). The evidence rule has the narrower calibrated interval only for the squid-type fibers at 12 copies (half-width 0.48 against 0.56 for `window`). The disagreement between independent runs (90th percentile) is 30 to 80% smaller under `mode` and `window`, depending on the fibers and the number of copies. For the squid-type fibers at 12 copies, the share of pairs of runs that differ by more than 15% falls from 13% to between 0 and 2%. The simulation is easier than the recordings. The evidence estimates of copies that found the same mode scatter by 0.5 log units in the simulation (SD, median over fibers; 1.0 for the squid-type fibers). On the recordings the scatter is 0.6 to 5.6 with one mode and 5 to 12 with several. Only one of the 240 simulated fibers has a second mode. The simulation shows that the new rules cost nothing in accuracy; it cannot show their benefit on the recordings that are hard.
 
-**Real recordings** (`analysis/conducted_combine_real.jl`, `conducted_combine_crossrun.jl`). Two
-independent 48-copy runs (seeds 51 and 52) of all thirty recordings, each copy's draws kept so that any
-rule can be applied to them. Largest disagreement in available conductance, per recording, between any
-two disjoint sets of copies (run A cut into sets of 4, 12 and 24 copies):
+The real recordings (`analysis/conducted_combine_real.jl`, `conducted_combine_crossrun.jl`) were sampled twice, independently, with 48 copies each (seeds 51 and 52), and each copy's draws were kept so that any rule could be applied to them. The largest disagreement in available conductance per recording between two disjoint sets of copies (run A cut into sets of 4, 12 and 24 copies) was:
 
 | copies | rule | median | 90th percentile | worst | recordings off by >15% |
 |---|---|---|---|---|---|
@@ -1464,7 +1298,7 @@ two disjoint sets of copies (run A cut into sets of 4, 12 and 24 copies):
 | 24 | mode | 1.7% | 31% | factor 5.1 | 4 |
 | 24 | window | 1.7% | 10% | factor 4.1 | 3 |
 
-and between the two 48-copy runs (every recording against itself in the other run):
+Between the two 48-copy runs (every recording against itself in the other run) the disagreement was:
 
 | rule | median | 90th percentile | worst | recordings off by >15% |
 |---|---|---|---|---|
@@ -1473,105 +1307,67 @@ and between the two 48-copy runs (every recording against itself in the other ru
 | window | 0.8% | 14% | factor 1.9 | 3 |
 | (all copies equal; not an option) | 0.8% | 3.5% | 7.7% | 0 |
 
-Peak current and open conductance agree between the runs to within 12% under every rule (median
-0.2% to 0.5%). Giving all copies the same weight is the most repeatable but reports the poorly fitting
-mode of VLT097 and CRF3112 (10 and 8 mS/µF), because most copies sit there.
+Peak current and open conductance agree between the runs to within 12% under every rule (median 0.2% to 0.5%). Giving all copies the same weight is the most repeatable, but it reports the poorly fitting mode of VLT097 and CRF3112 (10 and 8 mS/µF) because most copies sit there, so it is not an option. On the typical recordings, `mode` and `window` remove most of the seed-to-seed scatter that the evidence rule leaves: CRF3609, CRF3611, CRF3619, CRF3620 and MTJH1703 differ by 19 to 65% between the two runs under the evidence rule, by 1 to 7% under `mode` and by 1 to 25% under `window`.
 
-* **Typical recordings.** `mode` and `window` remove most of the seed-to-seed scatter that the
-  evidence rule leaves (CRF3609, CRF3611, CRF3619, CRF3620 and MTJH1703 differ by 19 to 65% between the
-  two runs under the evidence rule, by 1 to 7% under `mode`, by 1 to 25% under `window`).
+Four recordings have answers that depend on a few copies. The values under each rule in run A and run B, and in the saved fits of the thorough run (seed 1), are given below in mS/µF. The earlier 48-copy runs gave VLT097 276 and 214, CRF3106 28 and 27, CRF3112 353 and 186, and CRF3110 10.6.
 
-The recordings whose answer depends on a few copies, under each rule, in run A and run B (mS/µF; the
-earlier 48-copy runs gave VLT097 276 and 214, CRF3106 28 and 27, CRF3112 353 and 186, CRF3110 10.6):
+| recording | evidence A / B | mode A / B | window A / B | saved fits, seed 1: evidence / window |
+|---|---|---|---|---|
+| VLT097 | 34 / 225 | 34 / 176 | 117 (28 to 366) / 197 (57 to 490) | 214 / 222 (88 to 561) |
+| CRF3106 | 86 / 27 | 93 / 26 | 26 / 26 | 27 / 25 |
+| CRF3112 | 220 / 226 | 202 / 175 | 211 / 109 (7 to 452) | 186 / 8.2 (1.2 to 59) |
+| CRF3110 | 10.8 / 10.5 | 18.9 / 18.9 | 10.0 / 10.2 | 10.6 / 10.2 |
 
-| recording | evidence A / B | mode A / B | window A / B |
-|---|---|---|---|
-| VLT097 | 34 / 225 | 34 / 176 | 117 (28 to 366) / 197 (57 to 490) |
-| CRF3106 | 86 / 27 | 93 / 26 | 26 / 26 |
-| CRF3112 | 220 / 226 | 202 / 175 | 211 / 109 (7 to 452) |
-| CRF3110 | 10.8 / 10.5 | 18.9 / 18.9 | 10.0 / 10.2 |
+The copies of VLT097 lie along a ridge. The available conductance runs from 33 to 220 mS/µF at a nearly constant peak current (264 to 281), with $h_\infty$ at rest from 0.28 to 0.9. The evidence estimates along the ridge scatter by 8 log units, so the copy that drew the highest value decides the result under the evidence rule and under `mode`. The `window` rule pools the ridge and gives a broad interval that covers all the answers so far.
 
-* **VLT097: a ridge.** The copies lie along a ridge: available conductance runs from 33 to 220 mS/µF at
-  a nearly constant peak current (264 to 281), with $h_\infty$ at rest from 0.28 to 0.9. The evidence
-  estimates along it scatter by 8 log units, so whichever copy drew the highest value decides the
-  evidence and `mode` rules. `window` pools the ridge and gives a broad interval that covers all the
-  answers so far.
-* **CRF3106: one copy outranks 47.** In run A one copy found a second mode at 83 mS/µF with the highest
-  evidence (4 log units above the 47 others, which sit at 27); the evidence and `mode` rules follow it.
-  In run B all 48 copies agree at 25 to 27.
-* **CRF3110: `mode` and a lone copy.** One copy at 20 mS/µF (found by one copy in 48 in each run, with
-  evidence 0.7 and 1.3 log units below the best copy's) forms a mode of its own. Its single evidence
-  value is higher than the mean evidence of the 47 other copies (2.7 and 2.8 below), so it receives 88%
-  and 83% of the weight and `mode` reports 19 (9 to 39) where the others report 10 (8 to 25). Whether
-  that second mode carries that much of the posterior is not known.
-* **CRF3112: `window` and a poor mode.** In run B a few copies of the poorly fitting mode fall inside
-  the window (median 109, interval 7 to 452, against 211 and 226 from the evidence rule).
-* **Window width.** 12 is the compromise on these recordings: 6 leaves one copy in charge of VLT097
-  (34), and 20 lets the poor mode in for CRF3112 (median 8).
+For CRF3106, one copy in run A found a second mode at 83 mS/µF whose evidence was the highest (4 log units above the 47 other copies, which sit at 27), and the evidence and `mode` rules follow it. In run B all 48 copies agree at 25 to 27.
 
-**Genotype comparison.** Peak current and open conductance give the same ratios under every rule (run A:
-P/WT 1.38 to 1.39, EPN/WT 1.15 to 1.16, p = 0.036 to 0.038 and 0.44 to 0.46; open conductance 1.52 to
-1.53 and 1.23 to 1.24). Available conductance, in runs A and B:
+For CRF3110, one copy at 20 mS/µF (found by one copy in 48 in each run, with evidence 0.7 and 1.3 log units below the highest) forms a mode of its own under `mode`. Its single evidence value is higher than the mean evidence of the 47 other copies (2.7 and 2.8 below), so it receives 88% and 83% of the weight, and `mode` reports 19 (9 to 39) where the other rules report 10 (8 to 25). It is not known whether this second mode carries that much of the posterior.
 
-| ratio to WT | evidence | mode | window |
-|---|---|---|---|
-| P | 1.75 (p = 0.025) / 2.08 (0.038) | 1.79 (0.018) / 2.09 (0.021) | 2.00 (0.022) / 2.09 (0.024) |
-| EPN | 1.87 (0.15) / 1.64 (0.23) | 2.09 (0.072) / 1.80 (0.098) | 1.68 (0.19) / 1.55 (0.19) |
+For CRF3112, the copies of the poorly fitting mode enter the window in some runs. In run B a few of them did (median 109, interval 7 to 452, against 211 and 226 from the evidence rule). In the saved fits enough of them did for the median to fall in that mode: 8.2 mS/µF (interval 1.2 to 59), against 186 (70 to 491) in the earlier evidence-rule fits with the same seed and settings. The 48-copy runs above found the evidence of the dominant mode larger by $e^{12}$, which equals the width of the window, so whether a copy of the poorly fitting mode lies inside the window depends on its individual evidence estimate. A width of 6 leaves one copy determining the result for VLT097 (34), a width of 20 admits the poorly fitting mode of CRF3112 (median 8), and the width of 12 admits it in the saved fits.
 
-The comparison keeps its sign and rough size under every rule (P about 1.8 to 2.1 times WT, EPN about
-1.5 to 2.1 times) and `window` gives the most similar answers in the two runs. It still rests on the
-three recordings above.
+The genotype ratios for peak current and open conductance are the same under every rule (run A: P/WT 1.38 to 1.39, EPN/WT 1.15 to 1.16, p = 0.036 to 0.038 and 0.44 to 0.46; open conductance 1.52 to 1.53 and 1.23 to 1.24). In the saved fits the change from `evidence` to `window` moved them by at most 0.03. The ratios for available conductance, in runs A and B and in the saved fits, were:
 
-**What this supports.**
+| ratio to WT | evidence | mode | window | saved fits, seed 1: evidence / window |
+|---|---|---|---|---|
+| P | 1.75 (p = 0.025) / 2.08 (0.038) | 1.79 (0.018) / 2.09 (0.021) | 2.00 (0.022) / 2.09 (0.024) | 2.09 (0.032) / 2.15 (0.020) |
+| EPN | 1.87 (0.15) / 1.64 (0.23) | 2.09 (0.072) / 1.80 (0.098) | 1.68 (0.19) / 1.55 (0.19) | 1.63 (0.21) / 1.23 (0.41) |
 
-* Of the three rules `window` repeats best: with 12 copies, 4 recordings of 30 differ by more than 15%
-  between independent runs, against 10 for the evidence rule and 6 for `mode`. Its intervals widen on
-  the recordings where copies disagree, which is the honest report for a ridge. `mode` repeats about as
-  well on the typical recordings but follows lone copies.
-* None of them finds a rare mode that the copies miss, so the available conductance of VLT097 and
-  CRF3112 has to be read as a range of roughly 30 to 500 mS/µF and that of CRF3106 as 20 to 250.
-* The default has not been changed: `--combine window` (or `mode`) switches it, and a fresh
-  `--effort thorough` run takes about 22 minutes.
+Both ratios are above 1 under every rule and in every run (P/WT 1.8 to 2.2, EPN/WT 1.2 to 2.1). The EPN ratio depends on the recordings discussed above: in the saved fits it falls from 1.63 to 1.23 because the value for CRF3112 changes from 186 to 8.2 mS/µF, and the interval of the ratio (0.73 to 2.51) includes 1.
 
-## Can the genotype be read from these estimates?
+The `window` and `mode` rules repeat much better than the `evidence` rule, and about as well as each other. With 4, 12 and 24 copies, 11, 4 and 3 recordings of 30 differ by more than 15% between independent sets of copies under `window`, against 16, 10 and 4 under `evidence` and 12, 6 and 4 under `mode`. Between the two 48-copy runs the numbers are 3 (`window`), 2 (`mode`) and 7 (`evidence`). The `window` rule was chosen as the default over `mode` because it needs no clustering and widens its interval on a ridge such as that of VLT097. The `mode` rule gives a lone copy that sits apart from the others the weight of a mode of 47 copies (CRF3110, and CRF3106 in run A). Each rule failed on at least one of the thirty recordings: a lone copy under `mode`, and copies of a poorly fitting mode inside the window under `window` (CRF3112 in run B and in the saved fits).
 
-Leave-one-out accuracy of a shrinkage linear discriminant (WT / P / EPN, 30 recordings; the majority
-class is 37%), against the accuracy obtained when the genotype labels are shuffled *within* each
-acquisition batch (`analysis/conducted_classify.jl`):
+None of the rules finds a rare mode that the copies miss, so the available conductance of VLT097 and CRF3112 should be read as a range of roughly 30 to 500 mS/µF, and that of CRF3106 as 20 to 250. The median of 8.2 mS/µF that `window` gives for CRF3112 in the saved fits lies outside that range and belongs to the poorly fitting mode.
+
+The saved fits (`--effort thorough`, seed 1, 1666 s) were refitted with `window` as the default. Relative to the earlier evidence-rule fits with the same seed and settings, the peak current and the open conductance of every recording changed by at most 9%. The available conductance changed by more than 15% for three recordings: CRF3611 (13.9 against 19.4 mS/µF), MTJH1703 (27.9 against 36.2) and CRF3112 (8.2 against 186). The thorough fits made with the evidence rule are kept in `Parameter_Files/Conducted/latest_thorough_evidence_2026-12-18`, and `--combine evidence` or `--combine mode` selects the other rules.
+
+## Genotype classification
+
+Leave-one-out accuracy of a shrinkage linear discriminant (WT, P and EPN; 30 recordings; the majority class is 37%) was compared with the accuracy obtained when the genotype labels are shuffled within each acquisition batch (`analysis/conducted_classify.jl`, applied to the fits of the `--effort thorough` run with the `window` rule):
 
 | features | accuracy | shuffled labels: mean, 95th percentile | p |
 |---|---|---|---|
 | peak current | 0.43 | 0.34, 0.53 | 0.25 |
-| peak current, open conductance | 0.40 | 0.34, 0.53 | 0.35 |
-| and available conductance | 0.43 | 0.33, 0.50 | 0.23 |
+| peak current, open conductance | 0.37 | 0.34, 0.53 | 0.45 |
+| and available conductance | 0.47 | 0.34, 0.50 | 0.16 |
 | resting potential, amplitude, foot time constant | 0.37 | 0.33, 0.50 | 0.42 |
-| all six | 0.50 | 0.35, 0.53 | 0.11 |
+| all six | 0.53 | 0.35, 0.53 | 0.06 |
 | acquisition batch only (sampling interval) | 0.53 | 0.53, 0.53 | 1.00 |
 
-No feature set beats the shuffled labels, and knowing only the sampling interval already gives 53%.
-Among the 200 kHz recordings alone (9 WT, 6 P, 3 EPN; the majority class is 50%) the best accuracy is
-0.56 (p = 0.09 to 0.10). The genotype cannot be read from the sodium estimates of a single action
-potential in these data.
+No feature set exceeded the 95th percentile of the shuffled labels. The smallest p-value is 0.06, for all six features together, and the sampling interval alone gives the same accuracy (0.53). Among the 200 kHz recordings alone (9 WT, 6 P, 3 EPN; the majority class is 50%) the highest accuracy is 0.56 (p = 0.10). The genotype therefore cannot be read from the sodium estimates of a single action potential in these data.
 
-## What would settle it
+## Further measurements
 
-* Hold the fibres hyperpolarised (about −95 mV or below, across the stretch of fibre the action
-  potential travels) before the action potential. In simulation that gives $\bar g_{Na}$ to about 10%
-  typically (one fibre in ten off by a factor of 1.6 or more), with no extra protocol.
-* Or measure $h_\infty$ at rest on the same fibres. That alone brings $\bar g_{Na}$ to about 15–20%.
-* Record the step response (or note the filter settings) of the recording chain for each batch: a
-  time constant of 0.03 ms would bias peak current by −6% and 0.06 ms by −15%, invisibly in the fit.
-* Record every genotype at the same bath temperature and sampling rate, and note the temperature.
-  Detecting a 20% difference in peak current needs about 50 fibres per genotype with the present
-  spread; a 30% difference about 20.
-* Record at two sites on a fibre: the conduction velocity gives an independent check on $\tau$.
+In simulation, holding the fibers hyperpolarized before the action potential (about −95 mV or below, across the stretch of fiber that the action potential travels) gives $\bar g_{Na}$ to about 10% typically, with one fiber in ten off by a factor of 1.6 or more, and it needs no extra protocol. Measuring $h_\infty$ at rest on the same fibers would alone bring $\bar g_{Na}$ to about 15–20%.
+
+The step response of the recording chain (or its filter settings) should be recorded for each batch: a time constant of 0.03 ms would bias the peak current by −6% and one of 0.06 ms by −15%, and the fit would not show it. Every genotype should be recorded at the same bath temperature and sampling rate, with the temperature noted. With the present spread, detecting a 20% difference in peak current needs about 50 fibers per genotype, and a 30% difference about 20. Recording at two sites on a fiber would give the conduction velocity, which is an independent check on $\tau$.
 
 ---
 
-# Statistical Modelling
+# Statistical Modeling
 
 A linear mixed-effects model is fitted for each response to formally test for group differences, controlling for
-random variation across optimisation-start tables **and** for the repeated-measures structure of refitting each
+random variation across optimization-start tables **and** for the repeated-measures structure of refitting each
 individual trace from all 25 tables (see *Methods → Group Analysis*).
 
 **Model:** $\theta \sim 1 + \text{group} + (1 + \text{group} \mid \text{tbl}) + (1 \mid \text{indiv\_id})$
@@ -1583,7 +1379,7 @@ but see the caveat below the tables: with this many responses tested, a lone $p<
 > **Bug found and fixed: `feat_*` was being computed from the fitted *simulated* trace, not the real recording.**
 > `run_group_fit` (`worker_functions.jl`) called `extract_ap_features(ap)` without `use_experimental=true` — so every
 > "model-free" feature below came from `ap.Vs` (the model's own post-fit voltage trace), which changes across the 25
-> Sobol-randomised nuisance-parameter tables for the *same* real individual, rather than from `ap.AP_val` (the actual
+> Sobol-randomized nuisance-parameter tables for the *same* real individual, rather than from `ap.AP_val` (the actual
 > recording), which cannot. This directly contradicts the premise these features are used for — "identifiable,
 > measured directly from each trace" — and is visible in the model output itself: `feat_max_dvdt`'s `tbl` random
 > effect has non-zero variance and a `tbl`-by-`group` correlation, which is only possible if the response changes
@@ -1592,7 +1388,7 @@ but see the caveat below the tables: with this many responses tested, a lone $p<
 > `worker_functions.jl` (now passes `use_experimental=true`, matching the `traces` workflow's `fit_trace`, which never
 > had this bug); `All_sim_data.csv`'s `feat_*` columns were repaired in place via
 > `analysis/patch_sim_data_features.jl` (recomputed once per real individual from the raw recording — these features
-> don't depend on the fitted/nuisance parameters at all, so no re-optimisation was needed). The corrected numbers below
+> don't depend on the fitted/nuisance parameters at all, so no re-optimization was needed). The corrected numbers below
 > reflect the repaired data; the corrected conclusion is in *Headline result*, further down. A second, independent
 > measurement problem — the derivative estimator's dependence on sampling rate, with sampling rate confounded with genotype —
 > is described in the preceding section (*Acquisition Confound*) and is also fixed in `extract_ap_features`.
@@ -1628,7 +1424,7 @@ end
 ## Fitted HH parameters (secondary)
 
 > ⚠ **$\bar{g}_{Na}$ is non-identifiable from the AP waveform** (flat profile likelihood — see *Critical Findings*).
-> Any group effect on fitted $\bar{g}_{Na}$ below reflects where the optimiser happened to land, not a biological
+> Any group effect on fitted $\bar{g}_{Na}$ below reflects where the optimizer happened to land, not a biological
 > difference, and should not be used for between-group inference. The model-free features above are the
 > trustworthy comparison.
 
@@ -1685,15 +1481,15 @@ end
 steepest point of the upstroke; omnibus $p=0.014$, P vs WT $p=0.046$, EPN vs WT $+10.0$ mV, $p=0.011$) and `feat_t_threshold_ms`
 (time of that steepest point after the foot; omnibus $p=0.039$, EPN vs WT $p=0.025$). With 10 and 20 tests, about 0.5 and 1.0
 nominal hits are expected by chance; **neither survives a Holm correction** (smallest omnibus $p\times10=0.14$; smallest
-pairwise $p\times20=0.21$). The voltage result is the same lead characterised in the previous section (it reproduces
+pairwise $p\times20=0.21$). The voltage result is the same lead characterized in the previous section (it reproduces
 independently in the block-averaged analysis, $p=0.016$); the timing result does *not* reproduce when the derivative is
 estimated by block-averaging first (omnibus $p=0.23$), so it is not treated as a finding. `feat_max_dvdt` — the primary
 $\bar{g}_{Na}$ proxy motivating this whole analysis — shows **no** genotype difference once measured correctly
-(EPN − WT $=-3$ mV/ms, $p=0.93$; omnibus $p=0.22$): the "EPN −170 mV/ms" of the raw estimator was the sampling-rate artefact.
+(EPN − WT $=-3$ mV/ms, $p=0.93$; omnibus $p=0.22$): the "EPN −170 mV/ms" of the raw estimator was the sampling-rate artifact.
 
 **Conclusion: the model-free features give one unconfirmed lead (the voltage of steepest upstroke, WT < P < EPN) and otherwise no
 genotype separation.** The group-averaged traces' clean monotonic ordering, the raw-feature differences, and the first
-version's timing "hits" were all artefacts of (respectively) averaging, sampling rate, and the feature-source bug. What remains
+version's timing "hits" were all artifacts of (respectively) averaging, sampling rate, and the feature-source bug. What remains
 is limited by real per-trace variability and by genotype being partly confounded with acquisition cohort, at $N=9$–$11$ per group.
 *Reproducibility:* `analysis/model_free_features_real_traces.jl`, `analysis/harmonized_features.jl`, `analysis/lead_scan.jl`.
 
@@ -1705,7 +1501,7 @@ A key question for the primary goal is whether $\bar{g}_{Na}$ is identifiable fr
 i.e., whether the data contain enough information to pin down $\bar{g}_{Na}$ uniquely,
 or whether the kinetic parameters can compensate for any value of $\bar{g}_{Na}$.
 
-The profile likelihood below is computed by fixing $\bar{g}_{Na}$ at a grid of values and optimising
+The profile likelihood below is computed by fixing $\bar{g}_{Na}$ at a grid of values and optimizing
 all other free parameters at each value.
 A well-defined minimum with a narrow confidence interval confirms identifiability.
 A flat profile indicates that $\bar{g}_{Na}$ cannot be reliably separated from its kinetic correlates.
@@ -1759,7 +1555,7 @@ end
 
 ## Coefficient of Variation (CV)
 
-The CV (standard deviation / mean) within each group measures how consistently the optimiser recovers
+The CV (standard deviation / mean) within each group measures how consistently the optimizer recovers
 each parameter.
 Low CV suggests the parameter is well-determined by the data; high CV suggests identifiability problems
 that may require additional constraints or a richer objective function.
@@ -1784,7 +1580,7 @@ end
 ## Pairwise Parameter Correlations
 
 Strong pairwise correlations between fitted parameters indicate potential non-identifiability:
-the optimiser can trade off one parameter against another to achieve similar fits.
+the optimizer can trade off one parameter against another to achieve similar fits.
 Correlations that are consistent across all three groups are structural (model) correlations;
 those that differ by group may reflect genuine biological differences.
 
@@ -1816,7 +1612,7 @@ produce detectable, parameter-level differences.
 
 2. **Fixing a subset of kinetics does not rescue $\bar{g}_{Na}$ identifiability either, once tested properly.** A
    follow-up hypothesis — that a smaller, biologically-motivated free set (rest of the kinetics held fixed) might have a
-   well-defined optimum — looked promising under a single-trace, single-start local re-optimisation, but a corrected
+   well-defined optimum — looked promising under a single-trace, single-start local re-optimization, but a corrected
    version (genuine global search, three different real traces) shows the opposite: the same subset gives a best
    $\bar{g}_{Na}$ ranging from 10 to 400 mS/cm² depending only on *which trace* it's applied to, and several "best" fits
    run to the edge of the tested range rather than settling at an interior optimum (see *Does fixing a parameter subset
@@ -1829,9 +1625,9 @@ produce detectable, parameter-level differences.
 
 3. **The model-free features give one unconfirmed lead and otherwise no genotype separation — after two measurement
    fixes.** (i) `run_group_fit` had extracted `feat_*` from the fitted *simulated* trace rather than the real recording
-   (see *Statistical Modelling*), which had produced four spurious "timing" hits. (ii) The upstroke-rate estimator was
+   (see *Statistical Modeling*), which had produced four spurious "timing" hits. (ii) The upstroke-rate estimator was
    confounded with sampling rate, which is itself confounded with genotype (all WT at 200 kHz, most EPN at 50 kHz — see
-   *Acquisition Confound*); the raw "EPN 33% below WT" was an artefact. With both fixed, $\dot V_{max}$ shows no genotype
+   *Acquisition Confound*); the raw "EPN 33% below WT" was an artifact. With both fixed, $\dot V_{max}$ shows no genotype
    effect ($p=0.93$ EPN vs WT), and the only feature that separates the genotypes is **the voltage at the steepest point of the
    upstroke** (WT −18 < P −12 < EPN −8 mV; omnibus $p=0.014$) — which fails Holm correction ($p=0.061$) and weakens to
    $p\approx0.10$ after adjusting for acquisition batch. It is a lead to confirm, not a finding.
@@ -1843,9 +1639,9 @@ produce detectable, parameter-level differences.
    genotype. The obstacle is **statistical power and study design**, not the choice of parameters or features.
 
 5. **Classification: at the level of chance (and below what the acquisition confound alone achieves).** A properly nested
-   leave-one-trace-out classifier (standardisation, feature ranking and the number of features all chosen inside each
+   leave-one-trace-out classifier (standardization, feature ranking and the number of features all chosen inside each
    training fold; 3 classifiers; label-permutation null re-running the whole procedure; $n=30$, majority class 36.7%) gives
-   **30–47% three-class accuracy (95% intervals ≈ 17–64%; permutation $p=0.22$–$0.47$) from the harmonised shape features and
+   **30–47% three-class accuracy (95% intervals ≈ 17–64%; permutation $p=0.22$–$0.47$) from the harmonized shape features and
    33–53% from the fitted HH parameters (best $p=0.07$, and that is the maximum of 15 configurations tried)**. Crucially, the
    **sampling interval alone — pure acquisition cohort, no biology — classifies 53% (Wilson 36–70%, $p=0.04$)**, as well as any
    feature set, and adding it to the shape features does not help. The one strong number is **P vs EPN among the 50 kHz traces:
@@ -1862,7 +1658,7 @@ produce detectable, parameter-level differences.
    measurement noise or activation/K kinetics — and the real fits show it too (fitted $M_2$ tracks RMP at ρ=0.92). On the identifiable
    quantity the genotypes do not differ detectably (EPN/WT 1.06, 95% CI ≈0.8–1.4; P/WT 1.29, ≈0.9–1.9), and the CI excludes the ≈30% EPN
    reduction expected from the expressed channel's unitary conductance, unless channel density compensates. Pooling traces would identify
-   $\bar g_{Na}$ in an idealised world (profile steepness ×1.4 → ×14 for 1 → 9 traces) but fails on the real recordings (shared-gating RMS
+   $\bar g_{Na}$ in an idealized world (profile steepness ×1.4 → ×14 for 1 → 9 traces) but fails on the real recordings (shared-gating RMS
    9.3 vs 1.1 mV) because the per-trace gating estimates differ far beyond their uncertainty; a per-trace stimulus scale lowers
    that to 3.6 mV but then trades off against $\bar g_{Na}$, which is no longer pinned down. **Resolving $\bar g_{Na}$ needs the
    inactivation curve measured (voltage clamp or a holding-potential series on the same preparations); resolving a 30% genotype
@@ -1883,14 +1679,14 @@ produce detectable, parameter-level differences.
   a constrained one — and would let a reduced-subset fit use fixed values matched to the actual recorded cell rather
   than a population-level literature average.
 - **Coordinate-descent fitting** (as in the original R implementation) — fitting Na parameters against the upstroke window
-  and K parameters against repolarisation separately — partially isolates each conductance to the phase it controls and
+  and K parameters against repolarization separately — partially isolates each conductance to the phase it controls and
   should be restored if conductance-unit estimates are pursued; it is a partial, not complete, remedy for the degeneracy.
-- The stimulus parameterisation (constant-charge foot) approximates an unknown injection current.
+- The stimulus parameterization (constant-charge foot) approximates an unknown injection current.
   If the exact stimulus waveform is recorded, it should be used directly to eliminate this nuisance parameter.
 - **What would actually move the project (study design, not further analysis):** record WT, P and EPN under the *same*
   acquisition settings (same rate, rig and, ideally, interleaved in time) so genotype is not confounded with cohort; aim
   for ≈30+ traces per genotype (≈33 gives 80% power if the true shift in the voltage of steepest upstroke is half the
-  observed 10 mV); log date, temperature, sex and electrode resistance; pre-register the harmonised
+  observed 10 mV); log date, temperature, sex and electrode resistance; pre-register the harmonized
   voltage-at-steepest-upstroke feature and a nested-CV classification; and, if possible, record voltage-clamp $I_{Na}$
   on the same preparations to anchor $\bar{g}_{Na}$ and the gating parameters directly.
 

@@ -1,7 +1,7 @@
 # analysis/conducted_calibration.jl
 #
 # Which sodium quantities does ONE conducted action potential determine, and are the intervals
-# reported by `--model conducted` honest? Simulated fibres with known truth (random gating,
+# reported by `--model conducted` honest? Simulated fibers with known truth (random gating,
 # conductances, temperature, rest), processed by exactly the production code (conducted.jl).
 #
 # Run from the project root:  julia -t 8 --project=. analysis/conducted_calibration.jl [ncases]
@@ -25,10 +25,10 @@ else
     end
     c = filter(!isnothing, out); serialize(cache, c); c
 end
-println("simulated fibres: $(length(cases))")
+println("simulated fibers: $(length(cases))")
 
 preps = [CA.prepare(c.t, c.v) for c in cases]
-t0 = time(); fits = CA.fit(preps, par_bounds; seed=1)
+t0 = time(); fits = CA.fit(preps, par_bounds; seed=1, combine=:evidence)
 @printf("posterior for %d traces in %.0f s (annealing stages %d, acceptance %.2f)\n", length(fits), time() - t0, fits[1].stages, median(f.acceptance for f in fits))
 serialize(joinpath(@__DIR__, "calib_fits.jls"), fits)
 
@@ -50,7 +50,7 @@ tauE = [f.tau_ratio.median * p.tau / c.tau_true for (f, p, c) in zip(fits, preps
         median(tauE), quantile(tauE, [0.1, 0.9])...)
 @printf("\nresidual RMS / noise SD: median %.2f\n", median(f.resid_ratio for f in fits))
 # reproducibility: a second run with another seed should give the same medians
-fits2 = CA.fit(preps, par_bounds; seed=2)
+fits2 = CA.fit(preps, par_bounds; seed=2, combine=:evidence)
 for q in (:I_Na, :g_open)
     @printf("  seed-to-seed |log difference| of %s medians: median %.3f  90th pct %.3f ; true posterior SD(log) median %.3f\n", q,
             median(abs.(log.([getfield(a, q).median / getfield(b, q).median for (a, b) in zip(fits, fits2)]))),

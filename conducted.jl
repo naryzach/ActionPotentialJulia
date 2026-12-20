@@ -1,7 +1,7 @@
 # conducted.jl — fitting a CONDUCTED action potential  (main.jl --model conducted, the default).
 #
 # The recordings have exponential feet: the AP arrives at the electrode by conduction. At the
-# recording site of a uniform fibre a travelling wave obeys
+# recording site of a uniform fiber a traveling wave obeys
 #       C V' = tau C V'' - I_ion     =>     tau V'' - V' = I_ion / C
 # with tau the time constant of the exponential foot. No stimulus model is needed. For given gate
 # kinetics the gates are driven by the measured V(t) and I_ion is LINEAR in (g_Na, g_K, g_L); the
@@ -31,7 +31,7 @@ const NOUT = 13          # reduced Gram(6), h_inf(rest), min Na basis, m3h at pe
 const GMAX_NA = 600.0; const GMAX_K = 200.0; const GMAX_L = 5.0      # physiological upper bounds (as config.jl)
 
 # ------------------------------------------------------------------ preprocessing
-function harmonise(t, v)
+function harmonize(t, v)
     k = round(Int, DT / round(t[2] - t[1], digits=3)); k <= 1 && return collect(t), collect(v)
     n = length(v) ÷ k
     [mean(@view t[(i-1)*k+1:i*k]) for i in 1:n], [mean(@view v[(i-1)*k+1:i*k]) for i in 1:n]
@@ -70,7 +70,7 @@ end
 
 # cubic Savitzky-Golay smoothing (ends left as they are). The gates are driven by this smoothed
 # voltage and the model is compared with the RAW one: driving them with the noisy voltage lets
-# flexible kinetics fit the noise, which biased the current estimates low on simulated fibres.
+# flexible kinetics fit the noise, which biased the current estimates low on simulated fibers.
 function smooth(v, m=DRIVE_M)
     m <= 0 && return collect(Float64, v)
     c = pinv([Float64(k)^j for k in -m:m, j in 0:3])[1, :]
@@ -88,12 +88,12 @@ end
 """
     prepare(t, v; name="", group="")
 
-Everything the fit needs from one recording: harmonised and cropped voltage, filtered derivatives,
+Everything the fit needs from one recording: harmonized and cropped voltage, filtered derivatives,
 foot time constant, resting potential, noise level and data-quality flags.
 """
 function prepare(t, v; name="", group="")
     dt_orig = round(t[2] - t[1], digits=3)
-    th, vh = harmonise(t, v)
+    th, vh = harmonize(t, v)
     f = foot_fit(th, vh)
     ipk = argmax(vh)
     i0 = max(1, f.onset - round(Int, 0.6 / DT)); i1 = min(length(vh), ipk + round(Int, 4.0 / DT))
@@ -126,7 +126,7 @@ end
 end
 
 # Least squares with 0 <= g <= upper bound for 3 columns: every combination of each coefficient being
-# at zero, free, or at its bound is solved (on unit-normalised columns), and the best feasible one
+# at zero, free, or at its bound is solved (on unit-normalized columns), and the best feasible one
 # kept, so a coefficient that would exceed its bound is held there. Returns (reduction of y'y, g).
 @inline function nnls3(A11::T, A12::T, A13::T, A22::T, A23::T, A33::T, b1::T, b2::T, b3::T) where {T}
     z = zero(T); o = one(T); tiny = T(1e-20)
@@ -231,9 +231,9 @@ end
         buf[i, 4, t] = m3h
         buf[i, 5, t] = n2 * n2
     end
-    # Fourth-order (Numerov) discretisation after u = exp(t/2tau) v removes the first derivative; the
+    # Fourth-order (Numerov) discretization after u = exp(t/2tau) v removes the first derivative; the
     # simple central scheme is too coarse for the upstroke at 0.02 ms. With beta = exp(-dt/2tau) and
-    # q = 1/(4 tau^2) + G/tau the neighbours get weights beta^-1 (1/dt^2 - q/12) and beta (...).
+    # q = 1/(4 tau^2) + G/tau the neighbors get weights beta^-1 (1/dt^2 - q/12) and beta (...).
     beta = _ex(-dt / (2 * tau)); ibeta = one(T) / beta; id2 = one(T) / (dt * dt)
     q0 = one(T) / (4 * tau * tau); itau = one(T) / tau; w12 = one(T) / T(12); ft = itau * w12
     g1 = zero(T); g2 = zero(T); g3 = zero(T); ka = zero(T); kb = zero(T)
@@ -370,7 +370,7 @@ end
 # H_1 is held at 1: alpha_h = H_1 exp((V + H_6)/H_3) depends only on log H_1 + H_6/H_3, so sampling
 # both would add an exactly flat direction; H_6 gets the correspondingly wider range. The potassium
 # parameters N_2, N_6, N_7 also get wider ranges than config.jl's, which exclude squid-axon-like
-# potassium kinetics (N_6 = -80, N_7 = 230); on such fibres that biased the SODIUM estimates.
+# potassium kinetics (N_6 = -80, N_7 = 230); on such fibers that biased the SODIUM estimates.
 function prior_box(b)
     lb = Float64[log(b.M_1[1]), b.M_2[1], b.M_6[1], b.M_7[1], 0.0, b.H_3[1], b.H_4[1], b.H_5[1], -50.0,
                  log(b.N_1[1]), b.N_2[1], -100.0, b.N_7[1], log(0.1), log(0.7), log(0.05), log(0.05)]
@@ -380,7 +380,7 @@ function prior_box(b)
 end
 
 # Delayed-rectifier prior: potassium channels activate well after sodium channels. Without it a
-# second family of solutions appears, with huge sodium current cancelled by potassium current that
+# second family of solutions appears, with huge sodium current canceled by potassium current that
 # opens just as fast (only their difference shows in the voltage). Returns the smallest ratio of the
 # two activation time constants over -20, 0 and +20 mV; the prior requires at least MIN_K_DELAY.
 const MIN_K_DELAY = 3.0
@@ -570,13 +570,13 @@ end
 
 const QUANTITIES = (:I_Na, :g_open, :g_avail, :g_Na, :h_rest, :g_K, :g_L)
 # Extra uncertainty (SD of log) added to the posterior for the three quantities an action potential
-# determines, so that the 90 % intervals contain the truth about 90 % of the time on simulated fibres
+# determines, so that the 90 % intervals contain the truth about 90 % of the time on simulated fibers
 # whose equations match (analysis/conducted_calibration.jl). With squid-type channel equations the
 # coverage is nearer 80 % (analysis/conducted_robustness.jl). The other quantities are not determined;
 # their raw posterior intervals are reported.
 const FLOOR = (I_Na = 0.068, g_open = 0.118, g_avail = 0.202)
 # The same calibration repeated for the other two ways of combining the posterior copies, on the same 120
-# simulated fibres sampled with 48 copies of 1536 particles (analysis/conducted_combine_eval.jl, the four-copy
+# simulated fibers sampled with 48 copies of 1536 particles (analysis/conducted_combine_eval.jl, the four-copy
 # subsets). Repeated for the original rule it gives (0.076, 0.120, 0.216): the three rules need the same floor,
 # and the numbers above are within the sampling error of the calibration (about 0.02).
 const FLOOR_MODE = (I_Na = 0.076, g_open = 0.119, g_avail = 0.215)
@@ -598,7 +598,12 @@ floors_for(combine::Symbol) = combine === :mode ? FLOOR_MODE : combine === :wind
 # `:mode` removes that scatter inside a mode, but a single copy that sits a little apart from the others
 # forms a mode of its own that counts as much as a mode of 47 copies (analysis/conducted_combine_real.jl).
 # `:window` needs no clustering: evidence differences smaller than the copy-to-copy scatter are ignored.
+# `:window` is the default (from 2026-12-19). On simulated fibers the three rules are equally accurate and calibrated; on
+# the 30 recordings two independent 48-copy runs differ by more than 15 % in available conductance for 3 recordings
+# under `:window`, 2 under `:mode` and 7 under `:evidence`. Analyses that quote numbers from the original rule pass
+# `combine=:evidence`. Result sets written before `--combine` existed were made with `:evidence`.
 const COMBINE_RULES = (:evidence, :mode, :window)
+const DEFAULT_COMBINE = :window
 const MODE_EPS = 0.47
 const WINDOW_DELTA = 12.0
 
@@ -621,12 +626,12 @@ end
 logmeanexp(x) = (mx = maximum(x); isfinite(mx) ? mx + log(sum(exp.(x .- mx)) / length(x)) : mx)
 
 """
-    copy_weights(logz, feats; rule=:evidence, eps=MODE_EPS, delta=WINDOW_DELTA) -> (weights, mode label of each copy)
+    copy_weights(logz, feats; rule=DEFAULT_COMBINE, eps=MODE_EPS, delta=WINDOW_DELTA) -> (weights, mode label of each copy)
 
 Weights (summing to 1) of the posterior copies of one recording; `logz[i]` is the log evidence estimate of
 copy i, `feats[i, :]` its summary (log of the medians of I_Na, g_open, g_avail).
 """
-function copy_weights(logz::AbstractVector, feats::AbstractMatrix; rule::Symbol=:evidence, eps::Real=MODE_EPS, delta::Real=WINDOW_DELTA)
+function copy_weights(logz::AbstractVector, feats::AbstractMatrix; rule::Symbol=DEFAULT_COMBINE, eps::Real=MODE_EPS, delta::Real=WINDOW_DELTA)
     rule in COMBINE_RULES || error("combine must be one of $(COMBINE_RULES)")
     logz = Float64[isfinite(x) ? x : -Inf for x in logz]            # a copy whose evidence failed gets no weight
     all(==(-Inf), logz) && (logz = zeros(length(logz)))             # (all failed: nothing to go on, equal weights)
@@ -646,11 +651,13 @@ function copy_weights(logz::AbstractVector, feats::AbstractMatrix; rule::Symbol=
 end
 
 """
-    fit(preps, bounds; gpu=CUDA.functional(), seed=1, prior=nothing, settings=nothing)
+    fit(preps, bounds; gpu=CUDA.functional(), seed=1, prior=nothing, settings=nothing, combine=DEFAULT_COMBINE)
 
 Posterior for every recording. `prior(theta_column, group)` may add a negative log prior (used by
-the experiment-design analyses). Returns one NamedTuple per trace with, for every quantity in
-`QUANTITIES`, the posterior median and 5/95 % points, plus the best fit.
+the experiment-design analyses). `combine` (one of `COMBINE_RULES`) is the rule that weights the independent
+posterior copies of a recording (see above); `keep_draws > 0` also returns every copy's own draws.
+Returns one NamedTuple per trace with, for every quantity in `QUANTITIES`, the posterior median and 5/95 %
+points, plus the best fit.
 
     I_Na    peak Na current per capacitance (uA/uF)
     g_open  peak OPEN Na conductance per capacitance reached in this AP, max(g_Na m^3 h)
@@ -658,11 +665,11 @@ the experiment-design analyses). Returns one NamedTuple per trace with, for ever
 """
 function fit(preps, bounds; gpu::Bool=CUDA.functional(), seed::Int=1, prior=nothing, settings=nothing, box=nothing,
              kappa=ones(length(preps)), replicas::Int=gpu ? REPLICAS : 2,
-             combine::Symbol=:evidence, mode_eps::Real=MODE_EPS, window_delta::Real=WINDOW_DELTA, keep_draws::Int=0)
+             combine::Symbol=DEFAULT_COMBINE, mode_eps::Real=MODE_EPS, window_delta::Real=WINDOW_DELTA, keep_draws::Int=0)
     s = something(settings, gpu ? SETTINGS_GPU : SETTINGS_CPU)
     lb, ub = box === nothing ? prior_box(bounds) : box
     # the posterior can have separate modes that a single run sometimes misses: run `replicas` copies of
-    # every trace side by side (group (r-1)*m + j is copy r of trace j) and combine them by evidence
+    # every trace side by side (group (r-1)*m + j is copy r of trace j) and combine them by the rule `combine`
     m = length(preps); allpreps = repeat(preps, replicas)
     e = Evaluator(allpreps; gpu=gpu)
     # noise variance integrated out (Jeffreys prior): -log p = n/(2 kappa) log SSE; Gaussian prior on tau

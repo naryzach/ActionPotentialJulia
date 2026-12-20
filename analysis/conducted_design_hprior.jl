@@ -1,13 +1,13 @@
 # analysis/conducted_design_hprior.jl
 #
-# Follow-up to conducted_design_hold.jl. The fits of fibres held at -95 mV and below sometimes put
+# Follow-up to conducted_design_hold.jl. The fits of fibers held at -95 mV and below sometimes put
 # g_Na too high, because the posterior lets the inactivation curve drift so that h_inf at the holding
 # potential is only 0.2-0.5 (g_Na then rises to keep g_Na h_inf fixed), although every Nav channel is
 # essentially fully available at -100 mV. Test a physiological prior: h_inf(-100 mV) >= H_MIN.
-# Same simulated fibres as conducted_design_hold.jl, with and without the prior, and for the "natural"
+# Same simulated fibers as conducted_design_hold.jl, with and without the prior, and for the "natural"
 # resting range too, where the prior also removes part of the g_Na - h_inf ridge.
 #
-# Run from the project root:  julia -t 16 --project=. analysis/conducted_design_hprior.jl [fibres] [h_min]
+# Run from the project root:  julia -t 16 --project=. analysis/conducted_design_hprior.jl [fibers] [h_min]
 ENV["GKSwstype"] = "100"
 const _ROOT = dirname(@__DIR__); cd(_ROOT)
 include(joinpath(_ROOT, "config.jl")); include(joinpath(_ROOT, "ActionPotential.jl"))
@@ -29,7 +29,7 @@ for label in ("natural", "-92..-82", "-104..-94", "-116..-106")
     t0 = time()
     cases = deserialize(joinpath(@__DIR__, "hold_cases_$(label)_$(NC).jls"))
     preps = [CA.prepare(c.t, c.v) for c in cases]
-    fits = CA.fit(preps, par_bounds; seed=1, prior=hard_prior)
+    fits = CA.fit(preps, par_bounds; seed=1, prior=hard_prior, combine=:evidence)
     h_true = [AM.infty_h(c.rest, c.p) for c in cases]
     truth = Dict(:I_Na => [c.I_Na_true for c in cases], :g_open => [c.g_open_true for c in cases],
                  :g_avail => [c.g.g_Na * h for (c, h) in zip(cases, h_true)], :g_Na => [c.g.g_Na for c in cases], :h_rest => h_true)

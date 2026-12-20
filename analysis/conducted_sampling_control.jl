@@ -15,8 +15,8 @@ using Statistics, Printf
 recs = filter(r -> r.t[2] - r.t[1] < 0.01, load_recordings())
 full = [ConductedAP.prepare(r.t, r.v; name=r.name, group=r.group) for r in recs]
 thin = [ConductedAP.prepare(r.t[1:4:end], r.v[1:4:end]; name=r.name, group=r.group) for r in recs]
-a = ConductedAP.fit(full, par_bounds; seed=1); b = ConductedAP.fit(thin, par_bounds; seed=1)
-c = ConductedAP.fit(full, par_bounds; seed=2)                      # same data, other seed: the noise floor
+a = ConductedAP.fit(full, par_bounds; seed=1, combine=:evidence); b = ConductedAP.fit(thin, par_bounds; seed=1, combine=:evidence)
+c = ConductedAP.fit(full, par_bounds; seed=2, combine=:evidence)                      # same data, other seed: the noise floor
 for q in (:I_Na, :g_open, :g_avail)
     r = [getfield(y, q).median / getfield(x, q).median for (x, y) in zip(a, b)]
     s = [getfield(y, q).median / getfield(x, q).median for (x, y) in zip(a, c)]

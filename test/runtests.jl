@@ -4,7 +4,7 @@
 # supporting config. These exist to catch exactly the kind of silent drift
 # this audit found: report.jmd and README.md described h-gate parameters and
 # solver tolerances that no longer matched config.jl/ActionPotential.jl. Encode
-# the CURRENT, intended behaviour here so future changes to config.jl or the
+# the CURRENT, intended behavior here so future changes to config.jl or the
 # scoring/solve internals fail loudly instead of only being caught by manually
 # re-reading prose against code.
 #
@@ -33,7 +33,7 @@ const CA = ConductedAP
         # opposite of the textbook squid-axon calibration (h_inf ~ 0.75) and is
         # load-bearing — see config.jl's header comment and report.jmd
         # Critical Findings. If this test starts failing after an edit to
-        # config.jl, that edit changed the model's resting behaviour and
+        # config.jl, that edit changed the model's resting behavior and
         # report.jmd / README.md's Model Description need to be updated too.
         h_inf_rest = APM.infty_h(par_0.RMP, par_0)
         @test 0.01 < h_inf_rest < 0.06
@@ -145,7 +145,7 @@ const CA = ConductedAP
             @test all(isfinite, ap.Vs)
             # par_0 is documented (config.jl, report.jmd) to fire on every raw
             # trace once the foot is anchored — the model should reach at
-            # least a real depolarising event above rest.
+            # least a real depolarizing event above rest.
             @test maximum(ap.Vs) > ap.params.RMP + 20.0
         else
             @test_skip false   # data file not present in this checkout
@@ -193,7 +193,7 @@ const CA = ConductedAP
     @testset "extract_ap_features: sampling-rate invariant, rising-phase-only upstroke" begin
         # Regression test for the acquisition confound: the old feature was
         # max(diff(V)/dt) over the whole trace — inflated ~2x on 200 kHz traces by
-        # noise/ADC quantisation (and sampling rate is confounded with genotype in
+        # noise/ADC quantization (and sampling rate is confounded with genotype in
         # this dataset), with the argmax landing 10-17 ms after the foot on 7 of 30
         # traces. The windowed-slope, rising-phase version must (a) give the same
         # answer for the same recording decimated 4x, (b) place the steepest point
@@ -212,7 +212,7 @@ const CA = ConductedAP
                 @test abs(ff.max_dvdt - fc.max_dvdt) / ff.max_dvdt < 0.30
                 @test 0 < ff.t_threshold_ms < 3
                 @test 0 < fc.t_threshold_ms < 3
-                @test ff.min_dvdt < 0                  # repolarisation slope is reported and negative
+                @test ff.min_dvdt < 0                  # repolarization slope is reported and negative
             end
         else
             @test_skip false
@@ -289,7 +289,7 @@ const CA = ConductedAP
         @test check() < 1e-3
     end
 
-    @testset "conducted AP: recovers a simulated cable fibre; GPU agrees with CPU; fit() runs" begin
+    @testset "conducted AP: recovers a simulated cable fiber; GPU agrees with CPU; fit() runs" begin
         p = merge(par_0, (g_Na = 160.0, g_K = 36.0, g_Leak = 0.3))
         r = cable_ap(p; RMP=-72.0, phi=0.3, T=14.0)
         i1 = findfirst(>(-71.0), r.v) - 50; i2 = argmax(r.v) + 250
@@ -298,7 +298,7 @@ const CA = ConductedAP
         @test 0.9 < pr.tau / r.tau < 1.1                             # exponential foot gives tau
         th = CA.theta_of(p; phi=0.3, tau_ratio=r.tau / pr.tau)
         o = CA.Evaluator([pr]; gpu=false)(reshape(th, :, 1), Int32[1])
-        @test sqrt(o[13, 1] / pr.n) < 0.3                            # mV: noise-free fibre, true kinetics
+        @test sqrt(o[13, 1] / pr.n) < 0.3                            # mV: noise-free fiber, true kinetics
         @test 0.95 < o[10, 1] / p.g_Na < 1.05
         k = argmin(r.iNa[i1:i2])
         @test 0.97 < -o[10, 1] * o[8, 1] / -r.iNa[i1-1+k] < 1.03     # peak Na current
@@ -334,14 +334,14 @@ const CA = ConductedAP
         @test out[3].I_Na.median > 1.2 * out[2].I_Na.median
     end
 
-    @testset "conducted AP: combining the posterior copies (evidence rule and mode-aware rule)" begin
-        # modes are chains of copies whose summaries lie within eps of a neighbour (single linkage, max norm)
+    @testset "conducted AP: combining the posterior copies (evidence, mode and window rules; window is the default)" begin
+        # modes are chains of copies whose summaries lie within eps of a neighbor (single linkage, max norm)
         @test CA.copy_modes(reshape([0.0, 0.34, 0.68], :, 1), 0.47) == [1, 1, 1]       # chained although 0 and 0.68 are far apart
         @test CA.copy_modes(reshape([0.0, 0.34, 1.5], :, 1), 0.47) == [1, 1, 2]
         @test CA.copy_modes([0.0 0.0; 0.1 0.9; 0.1 0.0], 0.47) == [1, 2, 1]            # any one coordinate can separate two copies
         f = log.([10.0, 11.0, 9.5, 10.5, 100.0, 1000.0])
         feats = hcat(f, f, f)
-        # evidence rule: exp(logz) normalised, whatever the modes
+        # evidence rule: exp(logz) normalized, whatever the modes
         logz = [0.0, -3.0, -5.0, -2.0, -1.0, -30.0]
         w, _ = CA.copy_weights(logz, feats; rule=:evidence)
         @test w ≈ exp.(logz) ./ sum(exp.(logz))
@@ -371,10 +371,13 @@ const CA = ConductedAP
         i1 = findfirst(>(-71.0), r.v) - 50; i2 = argmax(r.v) + 250
         pr = CA.prepare(r.t[i1:i2], r.v[i1:i2])
         tiny = (particles=64, moves=4, rejuvenate=20, draws=4, thin=4, de_gens=40)
-        fe = CA.fit([pr], par_bounds; gpu=false, settings=tiny, replicas=3, seed=3)[1]
+        fe = CA.fit([pr], par_bounds; gpu=false, settings=tiny, replicas=3, seed=3, combine=:evidence)[1]
         fm = CA.fit([pr], par_bounds; gpu=false, settings=tiny, replicas=3, seed=3, combine=:mode, keep_draws=20)[1]
         fw = CA.fit([pr], par_bounds; gpu=false, settings=tiny, replicas=3, seed=3, combine=:window)[1]
+        fd = CA.fit([pr], par_bounds; gpu=false, settings=tiny, replicas=3, seed=3)[1]            # no rule named: the default
         @test fe.combine === :evidence && fm.combine === :mode && fw.combine === :window
+        @test CA.DEFAULT_COMBINE === :window && fd.combine === :window && fd.replica_weights == fw.replica_weights
+        @test CA.copy_weights(wz, feats)[1] == CA.copy_weights(wz, feats; rule=:window)[1]       # the helper follows the same default
         @test sum(fw.replica_weights) ≈ 1 && all(x -> x == 0 || x ≈ maximum(fw.replica_weights), fw.replica_weights)    # equal inside the window
         @test CA.floors_for(:evidence) == CA.FLOOR && CA.floors_for(:mode) == CA.FLOOR_MODE && CA.floors_for(:window) == CA.FLOOR_WINDOW
         @test length(fm.replica_weights) == 3 && sum(fm.replica_weights) ≈ 1 && length(fm.replica_modes) == 3

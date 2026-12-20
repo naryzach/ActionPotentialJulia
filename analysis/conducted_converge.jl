@@ -30,7 +30,7 @@ function run_all(cfg, seed)
     t0 = time(); out = Vector{Any}(undef, m)
     chunks = [c:3:m for c in 1:3]                       # interleaved, so every chunk mixes the genotypes
     for ch in chunks
-        r = ConductedAP.fit(preps[ch], par_bounds; seed=seed, settings=cfg.settings, replicas=cfg.replicas)
+        r = ConductedAP.fit(preps[ch], par_bounds; seed=seed, settings=cfg.settings, replicas=cfg.replicas, combine=:evidence)
         for (k, j) in enumerate(ch); out[j] = r[k]; end
     end
     @printf("[%s] %-8s seed %d  %.0f s\n", Dates.format(now(), "HH:MM:SS"), cfg.label, seed, time() - t0); flush(stdout)

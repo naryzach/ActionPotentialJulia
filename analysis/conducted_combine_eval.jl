@@ -1,6 +1,6 @@
 # analysis/conducted_combine_eval.jl
 #
-# Evaluation of ways of combining the posterior copies of one recording, on simulated fibres with known
+# Evaluation of ways of combining the posterior copies of one recording, on simulated fibers with known
 # truth (sampling step: analysis/conducted_combine_run.jl sim ...; rules: analysis/conducted_combine_common.jl).
 # Disjoint subsets of the copies (12 x 4, 4 x 12, 2 x 24, 1 x 48) stand in for independent runs at four efforts.
 #
@@ -32,11 +32,11 @@ function truth(e)
 end
 const R = raw.replicas
 const DESIGNS_USED = [d for d in DESIGNS if d.r <= R]
-@printf("%s: %d simulated fibres, %d copies each, %d draws per copy\n", basename(FILE), length(entries), R, raw.keep)
+@printf("%s: %d simulated fibers, %d copies each, %d draws per copy\n", basename(FILE), length(entries), R, raw.keep)
 check_against_production(entries[1], R)
 
-# ------------------------------------------------------------------ estimates for every (rule, design, fibre, subset)
-# results[(rule, r)][fibre][subset] = (median, 5 %, 95 %) of every quantity
+# ------------------------------------------------------------------ estimates for every (rule, design, fiber, subset)
+# results[(rule, r)][fiber][subset] = (median, 5 %, 95 %) of every quantity
 results = Dict{Tuple{String,Int},Vector{Vector{Any}}}()
 for d in DESIGNS_USED, rule in RULES
     results[(rule.name, d.r)] = [[estimate(rule, e, collect(bl)) for bl in blocks_of(d.r, R)] for e in entries]
@@ -50,11 +50,11 @@ function solve_floor(err, s)               # smallest extra SD(log) giving 90 % 
     hi
 end
 
-# fibres: indices to use (default all)
-function metrics(rule, r, q; fibres=eachindex(entries), floor_from=nothing)
+# fibers: indices to use (default all)
+function metrics(rule, r, q; fibers=eachindex(entries), floor_from=nothing)
     qi = getfield(QI, q); res = results[(rule, r)]
     err = Float64[]; s = Float64[]; pair = Float64[]
-    for k in fibres
+    for k in fibers
         e = entries[k]; subsets = res[k]; t = getfield(truth(e), q)
         for sub in subsets
             md, lo, hi = sub[qi]
@@ -89,20 +89,20 @@ for q in (QS..., :g_Na)
 end
 CSV.write(joinpath(@__DIR__, "conducted_combine_eval_$(raw.data).csv"), rows)
 
-# ------------------------------------------------------------------ honest check of the calibrated floor: calibrate on odd fibres, test on even ones
-println("\n================ floor calibrated on odd-numbered fibres, coverage on even-numbered ones (and the reverse) ================")
+# ------------------------------------------------------------------ honest check of the calibrated floor: calibrate on odd fibers, test on even ones
+println("\n================ floor calibrated on odd-numbered fibers, coverage on even-numbered ones (and the reverse) ================")
 odd = filter(isodd, eachindex(entries)); even = filter(iseven, eachindex(entries))
 @printf("%-8s %-7s %-22s | floor(odd) floor(even) | coverage on even / on odd with the other half's floor (want 90%%)\n", "quantity", "copies", "rule")
 for q in QS, r in unique([4, 12, R]), rn in ("E (original)", MAIN)
-    fo = metrics(rn, r, q; fibres=odd).floor; fe = metrics(rn, r, q; fibres=even).floor
-    ce = metrics(rn, r, q; fibres=even, floor_from=fo).cov_floor; co = metrics(rn, r, q; fibres=odd, floor_from=fe).cov_floor
+    fo = metrics(rn, r, q; fibers=odd).floor; fe = metrics(rn, r, q; fibers=even).floor
+    ce = metrics(rn, r, q; fibers=even, floor_from=fo).cov_floor; co = metrics(rn, r, q; fibers=odd, floor_from=fe).cov_floor
     @printf("%-8s %-7d %-22s | %7.3f %7.3f      | %5.0f%% / %5.0f%%\n", q, r, rn, fo, fe, 100ce, 100co)
 end
 
 # ------------------------------------------------------------------ mode structure of the 48-copy sets
 println("\n================ modes found among the 48 copies (eps = 0.47) ================")
 nmodes = [maximum(CA.copy_modes(feats(e, 1:R), 0.47)) for e in entries]
-@printf("fibres with 1 / 2 / 3 / more modes: %d / %d / %d / %d\n", count(==(1), nmodes), count(==(2), nmodes), count(==(3), nmodes), count(>(3), nmodes))
+@printf("fibers with 1 / 2 / 3 / more modes: %d / %d / %d / %d\n", count(==(1), nmodes), count(==(2), nmodes), count(==(3), nmodes), count(>(3), nmodes))
 for (e, nm) in zip(entries, nmodes)
     nm == 1 && continue
     ids = 1:R; lab = CA.copy_modes(feats(e, ids), 0.47); logz = Float64[e.summary[i].logz for i in ids]
@@ -126,6 +126,6 @@ for (e, nm) in zip(entries, nmodes)
     err = [abs(log(e.summary[i].g_avail / truth(e).g_avail)) for i in 1:R]
     push!(cors, spearman(logz, err)); push!(sdz, std(logz))
 end
-@printf("single-mode fibres: %d;  mean Spearman correlation between a copy's log evidence and its |log error| of g_avail: %+.3f  (SE %.3f)   [negative = higher evidence is more accurate]\n",
+@printf("single-mode fibers: %d;  mean Spearman correlation between a copy's log evidence and its |log error| of g_avail: %+.3f  (SE %.3f)   [negative = higher evidence is more accurate]\n",
         length(cors), mean(cors), std(cors) / sqrt(length(cors)))
-@printf("sd of log evidence between the copies of a single-mode fibre: median %.2f (10-90%%: %.2f - %.2f)\n", median(sdz), quantile(sdz, 0.1), quantile(sdz, 0.9))
+@printf("sd of log evidence between the copies of a single-mode fiber: median %.2f (10-90%%: %.2f - %.2f)\n", median(sdz), quantile(sdz, 0.1), quantile(sdz, 0.9))

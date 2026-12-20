@@ -1,10 +1,10 @@
 # analysis/conducted_residuals.jl
 #
 # Where does the misfit of the real recordings sit (fit RMS about 1.3x the baseline noise, against 0.8x
-# for simulated fibres)? Residual (recorded - fitted voltage) / baseline noise in three windows of the
+# for simulated fibers)? Residual (recorded - fitted voltage) / baseline noise in three windows of the
 # AP: before the voltage has risen 5 % of the amplitude, from there to the peak, and after the peak;
 # plus the lag-1 autocorrelation (white noise: 0) and the mean signed residual on the rise.
-# Compared with simulated fibres that match the model exactly, and with simulated fibres passed through
+# Compared with simulated fibers that match the model exactly, and with simulated fibers passed through
 # a first-order low-pass (te = 0.06 ms) that the model does not know about.
 #
 # Run from the project root:  julia -t 16 --project=. analysis/conducted_residuals.jl
@@ -39,14 +39,14 @@ end
 # ------------------------------------------------------------------ real recordings
 recs = load_recordings()
 rp = [CA.prepare(r.t, r.v; name=r.name, group=r.group) for r in recs]
-rf = CA.fit(rp, par_bounds; seed=1)
+rf = CA.fit(rp, par_bounds; seed=1, combine=:evidence)
 real = structure("real recordings (all)", rp, rf)
 fine = [r.t[2] - r.t[1] < 0.01 for r in recs]
 structure("  200 kHz", rp[fine], rf[fine]); structure("  50 kHz", rp[.!fine], rf[.!fine])
 real.name = [p.name for p in rp]; real.dt = [p.dt_orig for p in rp]
 CSV.write(joinpath(@__DIR__, "conducted_residuals_real.csv"), real)
 
-# ------------------------------------------------------------------ simulated fibres, with and without smoothing
+# ------------------------------------------------------------------ simulated fibers, with and without smoothing
 cases = deserialize(joinpath(@__DIR__, "calib_cases_120.jls"))[1:60]
 function lowpass(v, te, dt=DT)
     te == 0 && return copy(v)
@@ -60,6 +60,6 @@ for te in (0.0, 0.06)
         s = round.((lowpass(c.vclean, te) .+ c.sigma .* randn(rng, length(c.vclean))) ./ QSTEP_ADC) .* QSTEP_ADC
         CA.prepare(c.t, s)
     end
-    sf = CA.fit(sp, par_bounds; seed=1)
+    sf = CA.fit(sp, par_bounds; seed=1, combine=:evidence)
     structure(@sprintf("simulated, te = %.2f ms", te), sp, sf)
 end

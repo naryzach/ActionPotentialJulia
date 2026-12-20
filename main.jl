@@ -71,7 +71,7 @@ end
 # CLI argument parsing
 # ---------------------------------------------------------------------------
 function parse_commandline()
-    s = ArgParseSettings(description="Run Action Potential modelling workflows.")
+    s = ArgParseSettings(description="Run Action Potential modeling workflows.")
     @add_arg_table s begin
         "--workflow", "-w"
             help     = "Workflow: 'traces', 'group', or 'report'"
@@ -87,11 +87,12 @@ function parse_commandline()
                        "mode on the few multimodal recordings). See the report."
             default  = "default"
         "--combine"
-            help     = "--model conducted only: how the posterior copies of a recording are combined: " *
-                       "'evidence' (default; each copy is weighted by its estimated evidence), 'mode' " *
-                       "(copies that found the same mode count equally, modes are weighted by their evidence) or " *
-                       "'window' (copies whose evidence is within 12 log units of the best copy's count equally). See the report."
-            default  = "evidence"
+            help     = "--model conducted only: how the posterior copies of a recording are combined " *
+                       "(default: '$(ConductedAP.DEFAULT_COMBINE)'): " *
+                       "'window' (copies whose evidence is within 12 log units of the best copy's count equally), " *
+                       "'mode' (copies that found the same mode count equally, modes are weighted by their evidence) or " *
+                       "'evidence' (the original rule: each copy is weighted by its estimated evidence). See the report."
+            default  = String(ConductedAP.DEFAULT_COMBINE)
         "--cores", "-c"
             help     = "Distributed worker processes for pmap (one trace per worker)"
             arg_type = Int
@@ -154,7 +155,7 @@ function main()
                 # Guards prevent double-loading on the main process; workers
                 # always hit all three includes since they start with a clean slate.
                 # (worker_functions.jl also `import`s ProgressMeter, so workers can
-                #  deserialise progress_pmap's wrapper closure.)
+                #  deserialize progress_pmap's wrapper closure.)
                 isdefined(Main, :par_0)              || include("config.jl")
                 isdefined(Main, :ActionPotentialModel) || include("ActionPotential.jl")
                 isdefined(Main, :fit_trace)            || include("worker_functions.jl")

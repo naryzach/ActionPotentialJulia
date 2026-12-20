@@ -5,7 +5,7 @@
 # the log evidence, best fit and the medians of its draws are listed, and the copies are grouped by the
 # available conductance they report. Questions: does the posterior really have separate modes, how large
 # are the evidence differences between them, and how many copies find each (the pipeline weights copies by
-# evidence, so a mode found by many copies is favoured over one found by few)?
+# evidence, so a mode found by many copies is favored over one found by few)?
 #
 # Run from the project root (about 20-30 minutes on a 16 GB GPU):  julia -t 16 --project=. analysis/conducted_modes.jl
 ENV["GKSwstype"] = "100"
@@ -25,7 +25,7 @@ preps = [p for nm in WATCH for p in all_preps if p.name == nm]
 @assert length(preps) == length(WATCH)
 
 t0 = time()
-fits = ConductedAP.fit_chunked(preps, par_bounds; chunk=3, seed=31, settings=SETTINGS_CENSUS, replicas=REPLICAS_CENSUS)
+fits = ConductedAP.fit_chunked(preps, par_bounds; chunk=3, seed=31, settings=SETTINGS_CENSUS, replicas=REPLICAS_CENSUS, combine=:evidence)
 @printf("[%s] %d recordings x %d posterior copies in %.0f s\n", Dates.format(now(), "HH:MM:SS"), length(preps), REPLICAS_CENSUS, time() - t0)
 serialize(joinpath(@__DIR__, "conducted_modes.jls"), (names=WATCH, fits=[(f.replica_summary, f.replica_weights, f.g_avail, f.I_Na) for f in fits]))
 

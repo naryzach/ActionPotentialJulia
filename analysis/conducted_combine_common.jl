@@ -6,7 +6,7 @@
 #   W(delta)   window: the copies whose evidence is within delta log units of the best copy count equally, the rest not at all
 #   M(eps,a)   mode-aware: copies within a factor exp(eps) (chained) of each other in the medians of
 #              I_Na, g_open, g_avail are one mode; modes are weighted by their evidence (mean of the copies' Z_i);
-#              inside a mode a copy gets the weight Z_i^a (a = 0: equal; a = 1: evidence) normalised in the mode
+#              inside a mode a copy gets the weight Z_i^a (a = 0: equal; a = 1: evidence) normalized in the mode
 using Statistics, Printf
 
 const QI = (I_Na=1, g_open=2, g_avail=3, g_Na=4, h_rest=5)               # rows of a copy's draw matrix

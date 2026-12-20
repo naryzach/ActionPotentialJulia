@@ -23,8 +23,8 @@ phenotype of a muscle cell from its AP alone.
 
 ```
 ActionPotentialJulia/
-├── ActionPotential.jl       # Core HH model, ODE solver, optimiser, feature extraction
-├── action_potential_plots.jl# Visualisation module
+├── ActionPotential.jl       # Core HH model, ODE solver, optimizer, feature extraction
+├── action_potential_plots.jl# Visualization module
 ├── config.jl                # Default parameters, physiological bounds, file paths
 ├── main.jl                  # CLI entry point
 ├── workflow_read_traces.jl  # Individual-trace fitting workflow
@@ -44,7 +44,7 @@ ActionPotentialJulia/
 
 | model | what it assumes | commands |
 |---|---|---|
-| `conducted` (default) | the recordings are **conducted** action potentials (their feet are exponential): the wave equation `tau V'' - V' = I_ion/C` replaces any stimulus, and each fibre gets a posterior with intervals | `julia -t 8 --project=. main.jl -w traces` (fits and genotype statistics; GPU used automatically, CPU fallback), `-w group` (statistics only) |
+| `conducted` (default) | the recordings are **conducted** action potentials (their feet are exponential): the wave equation `tau V'' - V' = I_ion/C` replaces any stimulus, and each fiber gets a posterior with intervals | `julia -t 8 --project=. main.jl -w traces` (fits and genotype statistics; GPU used automatically, CPU fallback), `-w group` (statistics only) |
 | `injected` | the earlier single-compartment fit with an injected current pulse | `julia -t 8 --project=. main.jl -m injected -w traces --cores 8 --gpu` |
 
 Conducted-model results are written to `Parameter_Files/Conducted/latest/`. One action potential
@@ -56,15 +56,21 @@ of which only about one posterior copy in ten finds the dominant one; `--effort 
 about 22 minutes on an RTX 5070 Ti) finds it.
 
 `--combine` chooses how the posterior copies of a recording are merged into one posterior:
-`evidence` (default, the original rule: each copy is weighted by its estimated evidence),
+`window` (the default: copies whose evidence is within 12 log units of the highest count equally),
 `mode` (copies that found the same mode count equally and the modes are weighted by their evidence) or
-`window` (copies whose evidence is within 12 log units of the best copy's count equally). The evidence
-estimates of copies that found the same mode scatter by several log units, so the original rule leans on
-one or two copies and the answer wanders from seed to seed. In simulation the three rules are equally
-accurate and calibrated, and `mode` and `window` repeat better; on the real recordings `window` agrees best
-between independent runs but none of them settles the three recordings whose available conductance is not
-determined (see the report, section "Combining the copies"). Intervals use the matching calibration floors
-(`ConductedAP.floors_for`); `-w group` reads the rule back from `combine.txt` in the results folder.
+`evidence` (the original rule: each copy is weighted by its estimated evidence). The evidence
+estimates of copies that found the same mode scatter by several log units, so the original rule gives most
+of the weight to one or two copies and the result changes from seed to seed. In simulation the three rules
+are equally accurate and calibrated, and `mode` and `window` repeat better. On the real recordings, two
+independent 48-copy runs differ by more than 15% in available conductance for 7 of the 30 recordings under
+`evidence`, 2 under `mode` and 3 under `window`. None of the rules determines the available conductance of
+the three recordings for which it is not determined (see the report, section "Combination of the posterior copies"). In the saved
+thorough fits (seed 1) `window` gives 8.2 mS/µF for CRF3112, the value of its poorly fitting mode, against 186
+with `evidence`. Peak current and open conductance change by at most 9% on every recording. Intervals use the matching
+calibration floors (`ConductedAP.floors_for`); `-w group` reads the rule back from `combine.txt` in the
+results folder (a folder without that file was made with `evidence`). Results from before 2026-12-19 and
+the analysis scripts that quote them use `evidence`; the earlier thorough results are kept in
+`Parameter_Files/Conducted/latest_thorough_evidence_2026-12-18`.
 The Quick Start below describes the `injected` workflows.
 
 ## Quick Start
@@ -102,7 +108,7 @@ julia --project=. main.jl --workflow group --cores 8
 ```
 
 Outputs (in `Parameter_Files/Group_Trace/latest/`):
-- `All_sim_data.csv` — all fitted parameters from 25 × N_traces optimisation runs
+- `All_sim_data.csv` — all fitted parameters from 25 × N_traces optimization runs
 - `boxplot_*.png` — parameter distributions by genotype group
 - `statistical_summary.txt` — linear mixed-effects model results
 
@@ -129,9 +135,9 @@ Default h-gate parameters use the snake-muscle values from the original R analys
   squid-axon value of ~0.75, which makes the membrane fire spontaneously; see `config.jl` and report.jmd *Critical
   Findings* for why)
 
-## Optimisation Pipeline
+## Optimization Pipeline
 
-1. **Foot finding** — constant-charge method fits the AP upstroke foot (stimulus shape) before the main optimisation.
+1. **Foot finding** — constant-charge method fits the AP upstroke foot (stimulus shape) before the main optimization.
 2. **Global search** — BlackBoxOptim (Differential Evolution, 20 000 evals by default; the profile-likelihood analysis
    showed no benefit from the original 500 000) within physiological bounds.
 3. **Local refinement** — Nelder-Mead with a bounds-penalty term (5 000 iterations).
@@ -151,8 +157,8 @@ result = optimize!(ap, opt_par_names; bounds=par_bounds)
 # Extract features
 feats = extract_ap_features(ap)
 # feats.max_dvdt  — max upstroke rate (proxy for peak I_Na)
-# feats.V_peak    — peak depolarisation
-# feats.APD50     — action potential duration at 50% repolarisation
+# feats.V_peak    — peak depolarization
+# feats.APD50     — action potential duration at 50% repolarization
 
 # Test g_Na identifiability
 profile = profile_likelihood_gNa(ap, opt_par_names; n_points=25, bounds=par_bounds)
